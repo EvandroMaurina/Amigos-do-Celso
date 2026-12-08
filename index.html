@@ -1166,14 +1166,36 @@ const monthDate=n=>Math.floor(n/12)+'-'+String(n%12+1).padStart(2,'0')+'-01';
 const sum=(a,f)=>a.reduce((n,x)=>n+f(x),0);
 const div=g=>g.divisionById?.[g.clubId]??'D';
 function commercialBase(g){const [base,anchor,factor]=bands[div(g)]??bands.D;return Math.max(100,Math.round(base*24.55*factor*Math.exp(clamp(((clubs.get(g.clubId)?.rating??anchor)-anchor-1)/23,-1.10,1.10))/100)*100);}
+// Annual in-game offers, before payment discounts. Structural club size is
+// independent of the live squad's overall, current cash, and match streaks.
+const commercialMarkets={
+ A:{capacity:38_800,finance:17_020_000,sponsor:4_500_000,broadcast:5_500_000},
+ B:{capacity:24_000,finance:8_000_000,sponsor:1_500_000,broadcast:2_000_000},
+ C:{capacity:12_000,finance:2_500_000,sponsor:475_000,broadcast:625_000},
+ D:{capacity:5_000,finance:650_000,sponsor:160_000,broadcast:230_000},
+};
+function commercialMarket(g){
+ const {capacity,finance,sponsor,broadcast}=commercialMarkets[div(g)]??commercialMarkets.D;
+ const c=clubs.get(g.clubId);
+ const crowd=clamp((c?.capacity??capacity)/capacity,.16,2.8);
+ const budget=clamp((c?.finance??finance)/finance,.12,3.4);
+ const support=clamp(crowd**.30*budget**.32,.30,1.95);
+ return {sponsor:Math.round(sponsor*support),broadcast:Math.round(broadcast*(.56+.44*support))};
+}
 function campaign(g,year=g.year){
- const prev=g.commercialCampaigns?.year===year-1?g.commercialCampaigns.clubs?.[g.clubId]:null;
- if(prev)return clamp(.78+.34*(1-(prev.rank-1)/Math.max(1,prev.total-1))+.10*((prev.pts??0)/Math.max(1,prev.played??0))+(prev.champion ? .10 : 0)+(prev.move==='up' ? .16 : prev.move==='down' ? -.14 : 0),.70,1.60);
- const h=(g.history??[]).findLast(h=>h.year===year-1&&h.club?.id===g.clubId);if(!h)return 1;
- const c=h.club,m=h.moves?.find(m=>m.id===g.clubId);return clamp(.85+.13*(c.pts??0)/Math.max(1,c.played??0)+(h.champions?.[c.division]===g.clubId ? .10 : 0)+(m&&'ABCD'.indexOf(m.to)<'ABCD'.indexOf(m.from)?.16:m?-.14:0),.70,1.60);
+ let prev=g.commercialCampaigns?.year===year-1?g.commercialCampaigns.clubs?.[g.clubId]:null;
+ if(!prev){
+  const h=(g.history??[]).findLast(h=>h.year===year-1&&h.club?.id===g.clubId);if(!h)return 1;
+  const c=h.club,m=h.moves?.find(m=>m.id===g.clubId);
+  const movement=m?.to==='OUT'?'down':m&&'ABCD'.includes(m.from)&&'ABCD'.includes(m.to)?('ABCD'.indexOf(m.to)<'ABCD'.indexOf(m.from)?'up':'down'):null;
+  prev={...c,total:c.total??(c.division==='D'?96:20),champion:h.champions?.[c.division]===g.clubId,move:movement};
+ }
+ const percentile=Number.isFinite(prev.rank)?clamp(1-(prev.rank-1)/Math.max(1,(prev.total??20)-1),0,1):.5;
+ const points=Number.isFinite(prev.pts)&&prev.played>0?clamp(prev.pts/prev.played,0,3):1.35;
+ return clamp(1+.40*(percentile-.5)+.14*(points-1.35)+(prev.champion ? .10 : 0)+(prev.move==='up' ? .06 : prev.move==='down' ? -.07 : 0),.68,1.55);
 }
 const previousSummary=c=>c?{year:c.year,prize:c.prize,total:sum(Object.values(c.contracts??{}),x=>x.total)}:null;
-function newCommercial(g,year,division){const profile={...g,divisionById:{...g.divisionById,[g.clubId]:division}};return {year,clubId:g.clubId,openingCash:g.balance,base:commercialBase(profile),performance:campaign(g,year),contracts:{},talks:{},prize:null,previous:previousSummary(g.commercial?.year===year-1?g.commercial:null)};}
+function newCommercial(g,year,division){const profile={...g,divisionById:{...g.divisionById,[g.clubId]:division}};return {year,clubId:g.clubId,openingCash:g.balance,base:commercialBase(profile),market:commercialMarket(profile),performance:campaign(g,year),contracts:{},talks:{},prize:null,previous:previousSummary(g.commercial?.year===year-1?g.commercial:null)};}
 function prepareCommercialRenewal(g){
  if(g.startYear!==2026||!g.payments||g.history?.at(-1)?.year!==g.year)return null;
  const target=g.history.at(-1).moves?.find(m=>m.id===g.clubId)?.to??div(g);if(!['A','B','C','D'].includes(target))return null;
@@ -1187,7 +1209,7 @@ function commercialActive(g){return g.commercial?.year===g.year&&g.commercial.cl
 const renewal=g=>g.commercialRenewal?.year===g.year+1&&g.commercialRenewal.clubId===g.clubId?g.commercialRenewal:null;
 function commercialOpen(g){return !!renewal(g)||commercialActive(g)&&simulationDate(g).slice(5,7)==='01';}
 function commercialSummary(g){const next=renewal(g);if(!next&&!commercialActive(g))return null;const c=next??g.commercial;return {open:commercialOpen(g),renewal:!!next,deals:{sponsor:!!c.contracts.sponsor,broadcast:!!c.contracts.broadcast},summary:true};}
-function offers(g,kind,c=g.commercial){if(!c||c.clubId!==g.clubId)return [];const base=c.base*12*(kind==='sponsor'?.36:.39)*c.performance;const seed=[...g.clubId+c.year+kind].reduce((n,x)=>Math.imul(n^x.charCodeAt(0),16777619),2166136261)>>>0;return [0,1].map(i=>({id:kind+'-'+i,name:names[kind][(seed+i)%3],annual:Math.round(base*(i===0?1:.96)),ceiling:i===0?1.045:1.055,terms:i===0?factors:{cash:.90,semi:.96,monthly:1}}));}
+function offers(g,kind,c=g.commercial){if(!c||c.clubId!==g.clubId)return [];const base=c.market?(kind==='sponsor'?c.market.sponsor*c.performance:c.market.broadcast*(1+.35*(c.performance-1))):c.base*12*(kind==='sponsor'?.36:.39)*c.performance;const seed=[...g.clubId+c.year+kind].reduce((n,x)=>Math.imul(n^x.charCodeAt(0),16777619),2166136261)>>>0;return [0,1].map(i=>({id:kind+'-'+i,name:names[kind][(seed+i)%3],annual:Math.round(base*(i===0?1:.96)),ceiling:i===0?1.045:1.055,terms:i===0?factors:{cash:.90,semi:.96,monthly:1}}));}
 function schedule(year,total,mode){const start=year*12,months=mode==='cash'?[start]:mode==='semi'?[start,start+6]:Array.from({length:12},(_,i)=>start+i+1);return months.map((n,i)=>({month:n,amount:Math.floor(total/months.length)+Number(i<total%months.length),paid:false}));}
 function sign(g,kind,offer,mode,total,now,season){const c={name:offer.name,mode,total,receipts:schedule(season.year,total,mode)};season.contracts[kind]=c;delete season.talks[kind];if(season===g.commercial)settleCommercial(g,now,false);return {status:'accepted',...c};}
 function negotiateCommercial(g,{kind,offerId,mode,requested}={}){const season=renewal(g)??g.commercial;if(!commercialOpen(g)||!season||!kinds.includes(kind)||!Object.hasOwn(factors,mode)||season.contracts[kind])throw Error('Negociação disponível no encerramento da temporada ou em janeiro, antes da assinatura.');const offer=offers(g,kind,season).find(o=>o.id===offerId);if(!offer)throw Error('Proposta inválida.');const base=Math.round(offer.annual*offer.terms[mode]);const value=Number(requested);if(!Number.isSafeInteger(value)||value<Math.ceil(base*.75)||value>Math.ceil(base*1.25))throw Error('Informe um valor entre 75% e 125% da oferta.');const key=kind,old=season.talks[key];const ceiling=Math.round(base*offer.ceiling);if(value<=base||old?.offerId===offerId&&old.mode===mode&&value<=old.amount)return sign(g,kind,offer,mode,value,simulationDate(g),season);const amount=Math.min(ceiling,Math.max(base,Math.round((base+value)/2)));season.talks[key]={offerId,mode,amount};return {status:'countered',amount};}
@@ -1195,13 +1217,12 @@ function settleCommercial(g,date,auto=true){if(!commercialActive(g))return 0;con
 // Normalized recurring revenue for bank underwriting, reduced by amounts already advanced.
 function commercialMonthly(g,baseline){if(!commercialActive(g))return baseline;const c=g.commercial;const n=monthNo(simulationDate(g)),left=Math.max(1,g.year*12+12-n);return Math.round(c.base*.25+sum(kinds,k=>c.contracts[k]?sum(c.contracts[k].receipts.filter(r=>!r.paid),r=>r.amount)/left:offers(g,k)[0].annual/12));}
 function fixedCommercialIncome(g,baseline){return commercialActive(g)?Math.round(g.commercial.base*.25):baseline;}
-// End-of-championship payments are intentionally concentrated near the top.
-const titlePrize={A:20_000_000,B:8_000_000,C:2_500_000,D:800_000};
+// All divisions use the same descending share of the champion's prize, limited to the top ten.
+const titlePrize={A:30_000_000,B:14_000_000,C:6_000_000,D:3_000_000};
+const placementPercent=[100,65,50,40,32,26,21,17,13,10];
 function placementPrize(d,rank,total){
- const max=titlePrize[d]??0;
- if(!max||!Number.isSafeInteger(rank)||!Number.isSafeInteger(total)||rank<1||rank>total)return 0;
- const fraction=1-(rank-1)/Math.max(1,total-1);
- return Math.round(max*(.02+.98*Math.pow(fraction,3.15))/100)*100;
+ if(!Object.hasOwn(titlePrize,d)||!Number.isSafeInteger(rank)||!Number.isSafeInteger(total)||rank<1||rank>total||rank>placementPercent.length)return 0;
+ return titlePrize[d]*placementPercent[rank-1]/100;
 }
 function awardCommercialPrize(g,rank,total){if(!commercialActive(g)||g.commercial.prize)return null;const amount=placementPrize(div(g),rank,total);const prize={rank,total,amount,division:div(g)};g.commercial.prize=prize;g.balance+=amount;return prize;}
 function commercialView(g){const next=renewal(g);if(!next&&!commercialActive(g))return null;const c=next??g.commercial;return {year:c.year,renewal:!!next,performance:c.performance,previous:c.previous,prize:c.prize,individualPrizes:clubIndividualPrizes(g),open:commercialOpen(g),deals:Object.fromEntries(kinds.map(k=>{const d=c.contracts[k];return [k,d?{name:d.name,mode:d.mode,total:d.total,received:sum(d.receipts.filter(r=>r.paid),r=>r.amount),automatic:d.automatic}:null]})),offers:Object.fromEntries(kinds.filter(k=>!c.contracts[k]).map(k=>[k,offers(g,k,c).map(({ceiling,...o})=>o)])),talks:c.talks};}
@@ -1628,7 +1649,288 @@ function advanceAge(player,date,clubId){
 
 return {ageOnDate,refreshAge,refreshCareerAges,advanceAge};
 })();
+const module_squad_snapshots_2026 = (()=>{
+// Official club senior rosters, December 2026 snapshot, not a full A–D census.
+// Grêmio: club roster plus late official confirmations and documented removals.
+// Dates and statistics are included only when the public sources gave them.
+const seasonEndSquads2026={
+ palmeiras:{checkedAt:"2026-12-08",source:"https://www.palmeiras.com.br/elenco/",players:[
+  {"name":"Bruno Bertinato","position":"GOL","source":"https://palmeiras.com.br/jogador/?jogador=289237","birthDate":"1998-05-31","clubCareerApps":0,"competitionApps":0,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=289237"},
+  {"name":"Carlos Miguel","position":"GOL","source":"https://palmeiras.com.br/jogador/?jogador=274779","birthDate":"1998-10-09","clubCareerApps":78,"competitionApps":35,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=274779"},
+  {"name":"Marcelo Lomba","position":"GOL","source":"https://palmeiras.com.br/jogador/?jogador=214178","birthDate":"1986-12-18","clubCareerApps":34,"competitionApps":3,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=214178"},
+  {"name":"Alexander Barboza","position":"ZAG","source":"https://palmeiras.com.br/jogador/?jogador=287141","birthDate":"1995-03-16","clubCareerApps":26,"competitionApps":13,"competitionGoals":1,"statsSource":"https://palmeiras.com.br/jogador/?jogador=287141"},
+  {"name":"Benedetti","position":"ZAG","source":"https://palmeiras.com.br/jogador/?jogador=268218","birthDate":"2006-06-07","clubCareerApps":25,"competitionApps":8,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=268218"},
+  {"name":"Bruno Fuchs","position":"ZAG","source":"https://palmeiras.com.br/jogador/?jogador=267312","birthDate":"1999-04-01","clubCareerApps":68,"competitionApps":15,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=267312"},
+  {"name":"Gustavo Gómez","position":"ZAG","source":"https://palmeiras.com.br/jogador/?jogador=2297","birthDate":"1993-05-06","clubCareerApps":437,"competitionApps":31,"competitionGoals":4,"statsSource":"https://palmeiras.com.br/jogador/?jogador=2297"},
+  {"name":"Murilo","position":"ZAG","source":"https://palmeiras.com.br/jogador/?jogador=215247","birthDate":"1997-03-27","clubCareerApps":257,"competitionApps":29,"competitionGoals":2,"statsSource":"https://palmeiras.com.br/jogador/?jogador=215247"},
+  {"name":"Agustín Giay","position":"LAT","source":"https://palmeiras.com.br/jogador/?jogador=258174","birthDate":"2004-01-16","clubCareerApps":111,"competitionApps":27,"competitionGoals":3,"statsSource":"https://palmeiras.com.br/jogador/?jogador=258174","detail":"LD"},
+  {"name":"Khellven","position":"LAT","source":"https://palmeiras.com.br/jogador/?jogador=274160","birthDate":"2001-02-25","clubCareerApps":61,"competitionApps":26,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=274160","detail":"LD"},
+  {"name":"Arthur","position":"LAT","source":"https://palmeiras.com.br/jogador/?jogador=281739","birthDate":"2005-09-04","clubCareerApps":42,"competitionApps":26,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=281739","detail":"LE"},
+  {"name":"Jefté","position":"LAT","source":"https://palmeiras.com.br/jogador/?jogador=274785","birthDate":"2003-12-21","clubCareerApps":27,"competitionApps":7,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=274785","detail":"LE"},
+  {"name":"Joaquín Piquerez","position":"LAT","source":"https://palmeiras.com.br/jogador/?jogador=200996","birthDate":"1998-08-24","clubCareerApps":260,"competitionApps":17,"competitionGoals":1,"statsSource":"https://palmeiras.com.br/jogador/?jogador=200996","detail":"LE"},
+  {"name":"Andreas Pereira","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=275250","birthDate":"1996-01-01","clubCareerApps":84,"competitionApps":35,"competitionGoals":2,"statsSource":"https://palmeiras.com.br/jogador/?jogador=275250"},
+  {"name":"Emiliano Martínez","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=266610","birthDate":"1999-08-17","clubCareerApps":85,"competitionApps":19,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=266610"},
+  {"name":"Felipe Anderson","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=258290","birthDate":"1993-04-15","clubCareerApps":122,"competitionApps":27,"competitionGoals":3,"statsSource":"https://palmeiras.com.br/jogador/?jogador=258290"},
+  {"name":"Larson","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=280023","birthDate":"2005-07-10","clubCareerApps":19,"competitionApps":11,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=280023"},
+  {"name":"Lucas Evangelista","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=268255","birthDate":"1995-02-06","clubCareerApps":92,"competitionApps":31,"competitionGoals":0,"statsSource":"https://palmeiras.com.br/jogador/?jogador=268255"},
+  {"name":"Marlon Freitas","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=279379","birthDate":"1995-03-27","clubCareerApps":65,"competitionApps":33,"competitionGoals":2,"statsSource":"https://palmeiras.com.br/jogador/?jogador=279379"},
+  {"name":"Mauricio","position":"MEI","source":"https://palmeiras.com.br/jogador/?jogador=258136","birthDate":"2001-06-22","clubCareerApps":132,"competitionApps":31,"competitionGoals":10,"statsSource":"https://palmeiras.com.br/jogador/?jogador=258136"},
+  {"name":"Jhon Arias","position":"ATA","source":"https://palmeiras.com.br/jogador/?jogador=280688","birthDate":"1997-09-21","clubCareerApps":55,"competitionApps":30,"competitionGoals":7,"statsSource":"https://palmeiras.com.br/jogador/?jogador=280688"},
+  {"name":"Flaco López","position":"ATA","source":"https://palmeiras.com.br/jogador/?jogador=224097","birthDate":"2000-12-06","clubCareerApps":245,"competitionApps":33,"competitionGoals":10,"statsSource":"https://palmeiras.com.br/jogador/?jogador=224097"},
+  {"name":"Paulinho","position":"ATA","source":"https://palmeiras.com.br/jogador/?jogador=265723","birthDate":"2000-07-15","clubCareerApps":27,"competitionApps":7,"competitionGoals":2,"statsSource":"https://palmeiras.com.br/jogador/?jogador=265723"},
+  {"name":"Ramón Sosa","position":"ATA","source":"https://palmeiras.com.br/jogador/?jogador=273227","birthDate":"1999-08-31","clubCareerApps":78,"competitionApps":26,"competitionGoals":5,"statsSource":"https://palmeiras.com.br/jogador/?jogador=273227"},
+  {"name":"Vitor Roque","position":"ATA","source":"https://palmeiras.com.br/jogador/?jogador=267679","birthDate":"2005-02-28","clubCareerApps":102,"competitionApps":23,"competitionGoals":5,"statsSource":"https://palmeiras.com.br/jogador/?jogador=267679"},
+ ]},
+ internacional:{checkedAt:"2026-12-08",source:"https://www.internacional.com.br/equipes/masculino",players:[
+  {"name":"Anthoni","position":"GOL","source":"https://www.internacional.com.br/equipes/masculino/anthoni","birthDate":"2002-01-23","clubCareerApps":78},
+  {"name":"Diego Esser","position":"GOL","source":"https://www.internacional.com.br/equipes/masculino/diego-esser","birthDate":"2005-04-13"},
+  {"name":"Kauan Jesus","position":"GOL","source":"https://www.internacional.com.br/equipes/masculino/kauan","birthDate":"2003-04-27","clubCareerApps":8},
+  {"name":"Matheus Cunha","position":"GOL","source":"https://www.internacional.com.br/equipes/masculino/matheus-cunha","birthDate":"2001-05-24","clubCareerApps":12},
+  {"name":"Sergio Rochet","position":"GOL","source":"https://www.internacional.com.br/equipes/masculino/sergio-rochet","birthDate":"1993-03-23","clubCareerApps":95},
+  {"name":"Félix Torres","position":"ZAG","source":"https://www.internacional.com.br/equipes/masculino/felix-torres","birthDate":"1997-01-11","clubCareerApps":29},
+  {"name":"Gabriel Mercado","position":"ZAG","source":"https://www.internacional.com.br/equipes/masculino/gabriel-mercado","birthDate":"1987-03-18","clubCareerApps":176},
+  {"name":"Guillermo Maripán","position":"ZAG","source":"https://www.internacional.com.br/equipes/masculino/guillermo-maripan","birthDate":"1994-05-06","clubCareerApps":17},
+  {"name":"Juninho","position":"ZAG","source":"https://www.internacional.com.br/equipes/masculino/juninho","birthDate":"1994-03-15","clubCareerApps":54},
+  {"name":"Victor Gabriel","position":"ZAG","source":"https://www.internacional.com.br/equipes/masculino/victor-gabriel","birthDate":"2004-04-28","clubCareerApps":59},
+  {"name":"Alexandro Bernabei","position":"LAT","source":"https://www.internacional.com.br/equipes/masculino/bernabei","birthDate":"2000-09-24","clubCareerApps":119},
+  {"name":"Braian Aguirre","position":"LAT","source":"https://www.internacional.com.br/equipes/masculino/braian-aguirre","birthDate":"2000-07-28","clubCareerApps":97},
+  {"name":"Bruno Gomes","position":"LAT","source":"https://www.internacional.com.br/equipes/masculino/bruno-gomes","birthDate":"2001-04-04","clubCareerApps":110,"secondaryPosition":"MEI","detail":"LD"},
+  {"name":"Matheus Bahia","position":"LAT","source":"https://www.internacional.com.br/equipes/masculino/matheus-bahia","birthDate":"1999-08-11","clubCareerApps":31},
+  {"name":"Alan Patrick","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/alan-patrick","birthDate":"1991-05-13","clubCareerApps":283},
+  {"name":"Bruno Henrique","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/bruno-henrique","birthDate":"1989-10-21","clubCareerApps":178},
+  {"name":"Calebe","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/calebe","birthDate":"2000-04-17","clubCareerApps":8},
+  {"name":"Niclas Eliasson","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/niclas-eliasson","birthDate":"1995-12-07","clubCareerApps":7},
+  {"name":"Paulinho","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/paulinho","birthDate":"1997-01-08","clubCareerApps":38},
+  {"name":"Alerrandro","position":"ATA","source":"https://www.internacional.com.br/equipes/masculino/alerrandro","birthDate":"2000-01-12","clubCareerApps":39},
+  {"name":"Johan Carbonero","position":"ATA","source":"https://www.internacional.com.br/equipes/masculino/johan-carbonero","birthDate":"1999-07-20","clubCareerApps":80},
+  {"name":"Kayky","position":"ATA","source":"https://www.internacional.com.br/equipes/masculino/kayky","birthDate":"2003-06-11","clubCareerApps":9},
+  {"name":"Sanabria","position":"ATA","source":"https://www.internacional.com.br/equipes/masculino/sanabria","birthDate":"1996-03-04","clubCareerApps":7},
+  {"name":"Vitinho","position":"ATA","source":"https://www.internacional.com.br/equipes/masculino/vitinho","birthDate":"1999-04-01","clubCareerApps":98},
+  {"name":"Ronaldo","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/ronaldo","birthDate":"1996-10-23","clubCareerApps":63},
+  {"name":"Thiago Maia","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/thiago-maia","birthDate":"1997-03-23","clubCareerApps":110},
+  {"name":"Villagra","position":"MEI","source":"https://www.internacional.com.br/equipes/masculino/rodrigo-villagra","birthDate":"2001-02-14","clubCareerApps":40},
+ ]},
+ abc:{checkedAt:"2026-12-08",source:"https://abcfc.com.br/futebol/plantel",players:[
+  {"name":"Matheus Alves","position":"GOL","source":"https://abcfc.com.br/futebol/plantel/matheus-alves","birthDate":"1994-12-15","seasonApps":40,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/matheus-alves"},
+  {"name":"Rodolfo","position":"GOL","source":"https://abcfc.com.br/futebol/plantel/rodolfo-castro","birthDate":"1995-04-12","seasonApps":30,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/rodolfo-castro"},
+  {"name":"Vitor Luiz","position":"GOL","source":"https://abcfc.com.br/futebol/plantel/vitor-luiz","birthDate":"1996-01-11","seasonApps":17,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/vitor-luiz"},
+  {"name":"Darlan","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/darlan","birthDate":"2005-01-14","seasonApps":7,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/darlan"},
+  {"name":"Edson","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/edson","birthDate":"1991-01-07","seasonApps":32,"seasonGoals":5,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/edson"},
+  {"name":"Fabão","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/fabio-luis","birthDate":"1999-03-19","seasonApps":24,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/fabio-luis"},
+  {"name":"João Victor","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/joao-victor","birthDate":"1995-05-18","seasonApps":21,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/joao-victor"},
+  {"name":"Lucas Souza","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/lucas-souza","birthDate":"1998-01-06","seasonApps":36,"seasonGoals":1,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/lucas-souza"},
+  {"name":"Régis Potiguar","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/regis-potiguar","birthDate":"1992-05-19","seasonApps":3,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/regis-potiguar"},
+  {"name":"Wellington Carvalho","position":"ZAG","source":"https://abcfc.com.br/futebol/plantel/wellington-carvalho","birthDate":"1993-02-15","seasonApps":39,"seasonGoals":3,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/wellington-carvalho"},
+  {"name":"Cayo Tenório","position":"LAT","source":"https://abcfc.com.br/futebol/plantel/cayo-tenorio","birthDate":"1999-02-22","seasonApps":37,"seasonGoals":1,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/cayo-tenorio"},
+  {"name":"Dudu Mandai","position":"LAT","source":"https://abcfc.com.br/futebol/plantel/eduardo-mandai","birthDate":"1993-01-26","seasonApps":39,"seasonGoals":0,"seasonAssists":2,"statsSource":"https://abcfc.com.br/futebol/plantel/eduardo-mandai"},
+  {"name":"Lucas Marques","position":"LAT","source":"https://abcfc.com.br/futebol/plantel/lucas-marques","birthDate":"1998-06-10","seasonApps":34,"seasonGoals":2,"seasonAssists":2,"statsSource":"https://abcfc.com.br/futebol/plantel/lucas-marques"},
+  {"name":"Maurício","position":"LAT","source":"https://abcfc.com.br/futebol/plantel/mauricio","birthDate":"2006-07-24","seasonApps":9,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/mauricio"},
+  {"name":"Thallyson","position":"LAT","source":"https://abcfc.com.br/futebol/plantel/thallyson","birthDate":"1991-12-01","seasonApps":5,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/thallyson"},
+  {"name":"Geilson","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/geilson","birthDate":"2001-06-15","seasonApps":37,"seasonGoals":1,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/geilson"},
+  {"name":"Jhosefer","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/jhosefer","birthDate":"2004-03-09","seasonApps":22,"seasonGoals":4,"seasonAssists":4,"statsSource":"https://abcfc.com.br/futebol/plantel/jhosefer"},
+  {"name":"Jonathan","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/jonathan","birthDate":"2002-03-28","seasonApps":26,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/jonathan"},
+  {"name":"Ramires","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/ramires","birthDate":"1999-03-03","seasonApps":5,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/ramires"},
+  {"name":"Wellington Reis","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/wellington-reis","birthDate":"1991-12-15","seasonApps":12,"seasonGoals":1,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/wellington-reis"},
+  {"name":"João Pedro","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/joao-pedro","birthDate":"1998-10-02","seasonApps":29,"seasonGoals":2,"seasonAssists":3,"statsSource":"https://abcfc.com.br/futebol/plantel/joao-pedro"},
+  {"name":"Lima","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/guilherme","birthDate":"1999-05-09","seasonApps":32,"seasonGoals":2,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/guilherme"},
+  {"name":"Mateus Bernardo","position":"MEI","source":"https://abcfc.com.br/futebol/plantel/mateus-bernardo","birthDate":"2004-12-29","seasonApps":3,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/mateus-bernardo"},
+  {"name":"Brunão","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/bruno-ribeiro","birthDate":"1998-06-24","seasonApps":30,"seasonGoals":5,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/bruno-ribeiro"},
+  {"name":"Esquerdinha","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/esquerdinha","birthDate":"2005-10-16","seasonApps":25,"seasonGoals":1,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/esquerdinha"},
+  {"name":"Igor Bahia","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/igor-ruan","birthDate":"1993-02-25","seasonApps":33,"seasonGoals":13,"seasonAssists":9,"statsSource":"https://abcfc.com.br/futebol/plantel/igor-ruan"},
+  {"name":"Luís Felipe","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/lu","birthDate":"2004-04-22","seasonApps":6,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://abcfc.com.br/futebol/plantel/lu"},
+  {"name":"Luiz Fernando","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/luiz-fernando","birthDate":"1999-07-11","seasonApps":31,"seasonGoals":8,"seasonAssists":5,"statsSource":"https://abcfc.com.br/futebol/plantel/luiz-fernando"},
+  {"name":"Rikelmi","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/rikelmi","birthDate":"2001-08-14","seasonApps":21,"seasonGoals":1,"seasonAssists":1,"statsSource":"https://abcfc.com.br/futebol/plantel/rikelmi"},
+  {"name":"Wallyson","position":"ATA","source":"https://abcfc.com.br/futebol/plantel/wallyson-ricardo","birthDate":"1988-10-17","seasonApps":306,"seasonGoals":122,"seasonAssists":11,"statsSource":"https://abcfc.com.br/futebol/plantel/wallyson-ricardo"},
+ ]},
+ avai:{checkedAt:"2026-12-08",source:"https://avai.com.br/futebol/profissional/",players:[
+  {"name":"Kauã Santos","position":"MEI","source":"https://avai.com.br/elenco-profissional/kaua-santos/"},
+  {"name":"Filipinho","position":"ATA","source":"https://avai.com.br/elenco-profissional/filipinho/"},
+  {"name":"Rildo","position":"ATA","source":"https://avai.com.br/elenco-profissional/rildo/"},
+  {"name":"Vinícius Immig","position":"MEI","source":"https://avai.com.br/elenco-profissional/vinicius-immig/"},
+  {"name":"Caio Suassuna","position":"ATA","source":"https://avai.com.br/elenco-profissional/caio-suasuna/"},
+  {"name":"Gabriel Cipriano","position":"ATA","source":"https://avai.com.br/elenco-profissional/gabriel-cipriano/"},
+  {"name":"Léo Chú","position":"ATA","source":"https://avai.com.br/elenco-profissional/leo-chu/"},
+  {"name":"Juan Rocha","position":"ATA","source":"https://avai.com.br/elenco-profissional/juan-rocha/"},
+  {"name":"Léo Gamalho","position":"ATA","source":"https://avai.com.br/elenco-profissional/leo-gamalho/"},
+  {"name":"William","position":"LAT","source":"https://avai.com.br/elenco-profissional/william/"},
+  {"name":"João Vitor","position":"LAT","source":"https://avai.com.br/elenco-profissional/joao-vitor-3/"},
+  {"name":"Pedrão","position":"ZAG","source":"https://avai.com.br/elenco-profissional/pedrao-2/"},
+  {"name":"Reynaldo","position":"ZAG","source":"https://avai.com.br/elenco-profissional/reynaldo/"},
+  {"name":"Bruno Ferreira","position":"GOL","source":"https://avai.com.br/elenco-profissional/bruno-ferreira/"},
+  {"name":"Isaias","position":"ATA","source":"https://avai.com.br/elenco-profissional/isaias/"},
+  {"name":"Wenderson","position":"MEI","source":"https://avai.com.br/elenco-profissional/wenderson/"},
+  {"name":"Jefferson Maciel","position":"ZAG","source":"https://avai.com.br/elenco-profissional/jefferson-maciel/"},
+  {"name":"Paulo Vitor","position":"MEI","source":"https://avai.com.br/elenco-profissional/paulo-vitor/"},
+  {"name":"Luiz Henrique","position":"MEI","source":"https://avai.com.br/elenco-profissional/luiz-henrique/"},
+  {"name":"Guilherme Aquino","position":"ZAG","source":"https://avai.com.br/elenco-profissional/guilherme-aquino/"},
+  {"name":"Hyan","position":"MEI","source":"https://avai.com.br/elenco-profissional/hyan/"},
+  {"name":"Kevin","position":"ATA","source":"https://avai.com.br/elenco-profissional/kevin-2/"},
+  {"name":"Pedro Cuiabá","position":"MEI","source":"https://avai.com.br/elenco-profissional/pedro-cuiaba/"},
+  {"name":"Daniel Penha","position":"MEI","source":"https://avai.com.br/elenco-profissional/daniel-penha/"},
+  {"name":"Gabriel Simples","position":"ZAG","source":"https://avai.com.br/elenco-profissional/gabriel-simples/"},
+  {"name":"Allyson","position":"ZAG","source":"https://avai.com.br/elenco-profissional/allison/"},
+  {"name":"Wallison","position":"LAT","source":"https://avai.com.br/elenco-profissional/wallison/"},
+  {"name":"Del Piage","position":"MEI","source":"https://avai.com.br/elenco-profissional/del-piage/"},
+  {"name":"Douglas Teixeira","position":"LAT","source":"https://avai.com.br/elenco-profissional/dg/"},
+  {"name":"Quaresma","position":"LAT","source":"https://avai.com.br/elenco-profissional/quaresma/"},
+  {"name":"Zé Ricardo","position":"MEI","source":"https://avai.com.br/elenco-profissional/ze-ricardo/"},
+  {"name":"Jean Lucas","position":"MEI","source":"https://avai.com.br/elenco-profissional/jean-lucas/"},
+  {"name":"Gaspar","position":"ATA","source":"https://avai.com.br/elenco-profissional/gaspar/"},
+  {"name":"Otávio","position":"GOL","source":"https://avai.com.br/elenco-profissional/otavio/"},
+  {"name":"Igor Bohn","position":"GOL","source":"https://avai.com.br/elenco-profissional/igor-bohn/"},
+ ]},
+ ferroviaria:{checkedAt:"2026-12-08",source:"https://ferroviariasaf.com/list/ferroviaria-pro/",players:[
+  {"name":"Fábio Rampi","position":"GOL","source":"https://ferroviariasaf.com/player/fabio-rampi/"},
+  {"name":"Igor","position":"GOL","source":"https://ferroviariasaf.com/player/igor-2/"},
+  {"name":"Dênis Júnior","position":"GOL","source":"https://ferroviariasaf.com/player/denis-junior/"},
+  {"name":"Gustavo Jundi","position":"GOL","source":"https://ferroviariasaf.com/player/gustavo-jundi/"},
+  {"name":"Rhuan","position":"LAT","source":"https://ferroviariasaf.com/player/rhuan/"},
+  {"name":"Vinícius Kauê","position":"LAT","source":"https://ferroviariasaf.com/player/vinicius-kaue/"},
+  {"name":"Nicolas","position":"LAT","source":"https://ferroviariasaf.com/player/nicolas-3/"},
+  {"name":"Felipe Rodrigues","position":"LAT","source":"https://ferroviariasaf.com/player/felipe-rodrigues/"},
+  {"name":"Eduardo","position":"LAT","source":"https://ferroviariasaf.com/player/eduardo/","seasonApps":37,"seasonGoals":null,"seasonAssists":3,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Lucas Rodrigues","position":"LAT","source":"https://ferroviariasaf.com/player/lucas-rodrigues/"},
+  {"name":"Zé Vitor","position":"ZAG","source":"https://ferroviariasaf.com/player/ze-vitor/"},
+  {"name":"Carlão","position":"ZAG","source":"https://ferroviariasaf.com/player/carlao-2/"},
+  {"name":"Gadu","position":"ZAG","source":"https://ferroviariasaf.com/player/gadu-2/"},
+  {"name":"Ticianelli","position":"ZAG","source":"https://ferroviariasaf.com/player/ticianelli-2/"},
+  {"name":"Gustavo Ferreira","position":"ZAG","source":"https://ferroviariasaf.com/player/gustavo-ferreira/"},
+  {"name":"Erik Nascimento","position":"ZAG","source":"https://ferroviariasaf.com/player/erik-nascimento/"},
+  {"name":"Gustavo Medina","position":"ZAG","source":"https://ferroviariasaf.com/player/gustavo-medina/"},
+  {"name":"Alencar","position":"MEI","source":"https://ferroviariasaf.com/player/alencar/"},
+  {"name":"Fernandinho","position":"MEI","source":"https://ferroviariasaf.com/player/fernandinho-2/"},
+  {"name":"Rafael Carrilho","position":"MEI","source":"https://ferroviariasaf.com/player/rafael-carrilho/"},
+  {"name":"Schilling","position":"MEI","source":"https://ferroviariasaf.com/player/schilling-2/","seasonApps":24,"seasonGoals":null,"seasonAssists":null,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Vinícius Meireles","position":"MEI","source":"https://ferroviariasaf.com/player/vinicius-meireles/"},
+  {"name":"Raoni","position":"MEI","source":"https://ferroviariasaf.com/player/raoni/","seasonApps":33,"seasonGoals":null,"seasonAssists":null,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Ricardinho","position":"MEI","source":"https://ferroviariasaf.com/player/ricardinho/"},
+  {"name":"Abner","position":"MEI","source":"https://ferroviariasaf.com/player/abner/"},
+  {"name":"Alan Stence","position":"MEI","source":"https://ferroviariasaf.com/player/alan-stence/"},
+  {"name":"David Souza","position":"MEI","source":"https://ferroviariasaf.com/player/david-souza/"},
+  {"name":"Albano","position":"MEI","source":"https://ferroviariasaf.com/player/albano/"},
+  {"name":"Jhonatan Garcia","position":"MEI","source":"https://ferroviariasaf.com/player/jhonatan-garcia/"},
+  {"name":"Maranhão","position":"ATA","source":"https://ferroviariasaf.com/player/maranhao/"},
+  {"name":"Douglas Skilo","position":"ATA","source":"https://ferroviariasaf.com/player/douglas-skilo/"},
+  {"name":"Filipi","position":"ATA","source":"https://ferroviariasaf.com/player/filipi/"},
+  {"name":"Denilson Silva","position":"ATA","source":"https://ferroviariasaf.com/player/denilson-silva/"},
+  {"name":"Pedro Estevam","position":"ATA","source":"https://ferroviariasaf.com/player/pedro-estevam-2/","seasonApps":11,"seasonGoals":null,"seasonAssists":null,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Denilson","position":"ATA","source":"https://ferroviariasaf.com/player/denilson/"},
+  {"name":"Coutinho","position":"ATA","source":"https://ferroviariasaf.com/player/coutinho-2/"},
+  {"name":"Thiago","position":"ATA","source":"https://ferroviariasaf.com/player/thiago-2/","seasonApps":47,"seasonGoals":6,"seasonAssists":4,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Fau","position":"ATA","source":"https://ferroviariasaf.com/player/fau/"},
+  {"name":"Cantarelli","position":"ATA","source":"https://ferroviariasaf.com/player/cantarelli/","seasonApps":17,"seasonGoals":2,"seasonAssists":null,"statsSource":"https://ferroviariasaf.com/2026/11/25/em-ano-historico-ferroviaria-tem-segundo-elenco-mais-jovem-do-futebol-brasileiro-entre-as-tres-divisoes-nacionais/"},
+  {"name":"Vitor Barreto","position":"ATA","source":"https://ferroviariasaf.com/player/vitor-barreto/"},
+ ]},
+ fortaleza:{checkedAt:"2026-12-08",source:"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf",players:[
+  {"name":"João Ricardo","position":"GOL","birthDate":"1988-09-06","seasonApps":36,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Magrão","position":"GOL","birthDate":"2000-05-15","seasonApps":0,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Vinícius Silvestre","position":"GOL","birthDate":"1994-03-28","seasonApps":14,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Cássio","position":"GOL","birthDate":"2005-02-02","seasonApps":5,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Mailton","position":"LAT","birthDate":"1998-05-31","seasonApps":56,"seasonGoals":12,"seasonAssists":8,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf","detail":"LD"},
+  {"name":"Paulinho","position":"LAT","birthDate":"2005-05-23","seasonApps":4,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf","detail":"LD"},
+  {"name":"Maurício Mucuri","position":"LAT","birthDate":"2001-05-11","seasonApps":37,"seasonGoals":0,"seasonAssists":3,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf","detail":"LE"},
+  {"name":"Gabriel Fuentes","position":"LAT","birthDate":"1997-02-09","seasonApps":26,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf","detail":"LE"},
+  {"name":"Kaio Henrique","position":"LAT","birthDate":"2006-03-22","seasonApps":13,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf","detail":"LE"},
+  {"name":"Lucas Gazal","position":"ZAG","birthDate":"1996-01-07","seasonApps":57,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Tomás Cardona","position":"ZAG","birthDate":"1995-10-10","seasonApps":27,"seasonGoals":2,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Luan Freitas","position":"ZAG","birthDate":"2001-01-20","seasonApps":33,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Kauã Rocha","position":"ZAG","birthDate":"2007-03-13","seasonApps":16,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Neris","position":"ZAG","birthDate":"1992-06-17","seasonApps":12,"seasonGoals":1,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Bastos","position":"ZAG","birthDate":"1991-03-27","seasonApps":5,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Rodrigo","position":"MEI","birthDate":"2000-09-18","seasonApps":53,"seasonGoals":3,"seasonAssists":3,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Lucas Crispim","position":"MEI","birthDate":"1994-06-19","seasonApps":36,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Bruninho","position":"MEI","birthDate":"2005-06-11","seasonApps":2,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Lucas Sasha","position":"MEI","birthDate":"1990-03-01","seasonApps":56,"seasonGoals":4,"seasonAssists":5,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Pierre","position":"MEI","birthDate":"2002-03-12","seasonApps":44,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Lucca Prior","position":"MEI","birthDate":"2004-02-12","seasonApps":33,"seasonGoals":2,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Rodriguinho","position":"MEI","birthDate":"2003-06-05","seasonApps":44,"seasonGoals":3,"seasonAssists":2,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Ryan","position":"MEI","birthDate":"2003-07-15","seasonApps":35,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Jailson","position":"MEI","birthDate":"1995-09-07","seasonApps":5,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Lucas Emanoel","position":"MEI","birthDate":"2006-07-14","seasonApps":22,"seasonGoals":3,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Ronald Falkoski","position":"MEI","birthDate":"2003-02-11","seasonApps":32,"seasonGoals":1,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Paulo Baya","position":"ATA","birthDate":"1999-07-26","seasonApps":33,"seasonGoals":2,"seasonAssists":3,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Welliton","position":"ATA","birthDate":"2000-07-14","seasonApps":37,"seasonGoals":2,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Luiz Fernando","position":"ATA","birthDate":"1996-10-16","seasonApps":49,"seasonGoals":7,"seasonAssists":3,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Vitinho","position":"ATA","birthDate":"2001-04-23","seasonApps":44,"seasonGoals":12,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Pedro Henrique","position":"ATA","birthDate":"1990-06-16","seasonApps":20,"seasonGoals":2,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Juan Cantillo","position":"ATA","birthDate":"2003-01-08","seasonApps":7,"seasonGoals":0,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Chico da Costa","position":"ATA","birthDate":"1995-05-05","seasonApps":4,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Juan Miritello","position":"ATA","birthDate":"1999-02-08","seasonApps":36,"seasonGoals":10,"seasonAssists":1,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+  {"name":"Nathan Fogaça","position":"ATA","birthDate":"1999-06-09","seasonApps":12,"seasonGoals":0,"seasonAssists":0,"statsSource":"https://fortaleza1918.com.br/wp-content/uploads/2026/11/PK-2026-FORxCRI-PLAYOFF-JOGO-2-BRASILEIRO-SERIE-B-digital-compactado.pdf"},
+ ]},
+ gremio:{checkedAt:"2026-12-08",source:"https://gremio.net/futebol/profissional",players:[
+  {"name":"Gabriel Grando","position":"GOL","source":"https://gremio.net/futebol/perfil/105","birthDate":"2000-03-29"},
+  {"name":"Gabriel Menegon","position":"GOL","source":"https://gremio.net/futebol/perfil/793","birthDate":"2008-10-14"},
+  {"name":"Thiago Beltrame","position":"GOL","source":"https://gremio.net/futebol/perfil/376","birthDate":"2003-07-02"},
+  {"name":"Weverton","position":"GOL","source":"https://gremio.net/futebol/perfil/970","birthDate":"1987-12-13","lateRole":true,"established":true,"seasonHighlight":true,"statsSource":"https://www.sofascore.com/pt/news/sofascore-fantasy-confira-dicas-para-a-36a-rodada-do-brasileirao"},
+  {"name":"Caio Paulista","position":"LAT","source":"https://gremio.net/futebol/perfil/962","birthDate":"1998-05-11"},
+  {"name":"João Pedro","position":"LAT","source":"https://gremio.net/futebol/perfil/603","birthDate":"1996-11-15","lateRole":true},
+  {"name":"Marcos Rocha","position":"LAT","source":"https://gremio.net/futebol/perfil/941","birthDate":"1988-12-11"},
+  {"name":"Marlon","position":"LAT","source":"https://gremio.net/futebol/perfil/838","birthDate":"1997-05-20","lateRole":true},
+  {"name":"Pedro Gabriel","position":"LAT","source":"https://gremio.net/futebol/perfil/634","birthDate":"2007-06-06"},
+  {"name":"Fabián Balbuena","position":"ZAG","source":"https://gremio.net/futebol/perfil/923","birthDate":"1991-08-23","lateRole":true,"established":true},
+  {"name":"Gustavo Martins","position":"ZAG","source":"https://gremio.net/futebol/perfil/238","birthDate":"2002-08-11"},
+  {"name":"Walter Kannemann","position":"ZAG","source":"https://gremio.net/futebol/perfil/29","birthDate":"1991-03-14","lateRole":true,"established":true},
+  {"name":"Luis Eduardo","position":"ZAG","source":"https://gremio.net/futebol/perfil/713","birthDate":"2008-01-16"},
+  {"name":"Viery","position":"ZAG","source":"https://gremio.net/futebol/perfil/449","birthDate":"2005-01-02"},
+  {"name":"Wagner Leonardo","position":"ZAG","source":"https://gremio.net/futebol/perfil/814","birthDate":"1999-07-23"},
+  {"name":"Wallace","position":"ZAG","source":"https://gremio.net/futebol/perfil/1180","birthDate":"2004-12-06","lateRole":true,"seasonHighlight":true,"statsSource":"https://www.sofascore.com/pt/news/sofascore-fantasy-confira-dicas-para-a-36a-rodada-do-brasileirao"},
+  {"name":"Dodi","position":"MEI","source":"https://gremio.net/futebol/perfil/664","birthDate":"1996-04-17","lateRole":true},
+  {"name":"Erick Noriega","position":"MEI","source":"https://gremio.net/futebol/perfil/942","birthDate":"2001-10-22","lateRole":true},
+  {"name":"Juan Nardoni","position":"MEI","source":"https://gremio.net/futebol/perfil/989","birthDate":"2002-07-14"},
+  {"name":"Leonel Pérez","position":"MEI","source":"https://gremio.net/futebol/perfil/990","birthDate":"2004-08-09"},
+  {"name":"Riquelme Freitas","position":"MEI","source":"https://gremio.net/futebol/perfil/627","birthDate":"2006-08-13"},
+  {"name":"Roger","position":"MEI","source":"https://gremio.net/futebol/perfil/754","birthDate":"2008-04-29"},
+  {"name":"Tiaguinho","position":"MEI","source":"https://gremio.net/futebol/perfil/758","birthDate":"2008-02-02"},
+  {"name":"Mathías Villasanti","position":"MEI","source":"https://gremio.net/futebol/perfil/498","lateRole":true,"established":true},
+  {"name":"Francis Amuzu","position":"ATA","source":"https://gremio.net/futebol/perfil/810","lateRole":true},
+  {"name":"Martin Braithwaite","position":"ATA","source":"https://gremio.net/futebol/perfil/762","established":true},
+  {"name":"Carlos Vinícius","position":"ATA","source":"https://gremio.net/futebol/perfil/922","lateRole":true,"competitionGoals":11,"statsSource":"https://www.cbf.com.br/futebol-brasileiro/tabelas/campeonato-brasileiro/serie-a?csrt=14447101444111427337"},
+  {"name":"José Enamorado","position":"ATA","source":"https://gremio.net/futebol/perfil/964"},
+  {"name":"Cristian Pavón","position":"ATA","source":"https://gremio.net/futebol/perfil/710","birthDate":"1996-01-21","lateRole":true},
+  {"name":"Tetê","position":"ATA","source":"https://gremio.net/futebol/perfil/963","birthDate":"2000-02-15"},
+  {"name":"Diego Caito","position":"LAT","source":"https://portal.gremio.net/noticias/diego-caito-e-o-novo-reforco-do-gremio-24-07-2026","birthDate":"2004-06-07","lateRole":true,"detail":"LD"},
+  {"name":"Danilo Barbosa","position":"MEI","source":"https://portal.gremio.net/noticias/gremio-informa-acordo-com-volante-danilo-barbosa-13-08-2026","birthDate":"1996-02-28"},
+  {"name":"Filip Krovinović","position":"MEI","source":"https://portal.gremio.net/noticias/gremio-comunica-acerto-com-meia-filip-krovinovic-27-07-2026","birthDate":"1995-08-29","lateRole":true,"established":true},
+  {"name":"Jovane Cabral","position":"ATA","source":"https://portal.gremio.net/noticias/gremio-anuncia-contratacao-de-jovane-cabral-23-07-2026","birthDate":"1998-06-14","established":true},
+  {"name":"Matheus Nascimento","position":"ATA","source":"https://portal.gremio.net/noticias/gremio-anuncia-contratacao-de-matheus-nascimento-09-07-2026","birthDate":"2004-03-03"},
+  {"name":"Athos","position":"ZAG","source":"https://portal.gremio.net/noticias/gremio-promove-zagueiro-athos-ao-elenco-profissional-10-09-2026"},
+ ]},
+ flamengo:{checkedAt:"2026-12-08",source:"https://www.flamengo.com.br/noticias/futebol/e-deca-flamengo-celebra-o-10-titulo-brasileiro-com-festa-no-maracana",players:[
+  {"name":"Agustín Rossi","position":"GOL","lateRole":true},
+  {"name":"Dyogo Alves","position":"GOL"},
+  {"name":"Andrew","position":"GOL","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016"},
+  {"name":"Guillermo Varela","position":"LAT","lateRole":true},
+  {"name":"Alex Sandro","position":"LAT","lateRole":true},
+  {"name":"Ayrton Lucas","position":"LAT","source":"https://www.flamengo.com.br/noticias/futebol/flamengo-vence-o-gremio-no-maracana-e-amplia-vantagem-na-lideranca-do-brasileirao"},
+  {"name":"Emerson Royal","position":"LAT","source":"https://www.flamengo.com.br/noticias/futebol/flamengo-vence-o-gremio-no-maracana-e-amplia-vantagem-na-lideranca-do-brasileirao"},
+  {"name":"Léo Ortiz","position":"ZAG","lateRole":true},
+  {"name":"Danilo","position":"ZAG","lateRole":true},
+  {"name":"Léo Pereira","position":"ZAG","source":"https://www.flamengo.com.br/noticias/futebol/flamengo-vence-o-gremio-no-maracana-e-amplia-vantagem-na-lideranca-do-brasileirao","lateRole":true},
+  {"name":"Vitão","position":"ZAG","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016"},
+  {"name":"Lucas Paquetá","position":"MEI","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016","lateRole":true},
+  {"name":"Jorginho","position":"MEI","lateRole":true},
+  {"name":"Evertton Araújo","position":"MEI","lateRole":true},
+  {"name":"Giorgian de Arrascaeta","position":"MEI","lateRole":true},
+  {"name":"Erick Pulgar","position":"MEI","lateRole":true},
+  {"name":"Jorge Carrascal","position":"MEI"},
+  {"name":"Saúl","position":"MEI","source":"https://www.flamengo.com.br/noticias/futebol/flamengo-vence-o-gremio-no-maracana-e-amplia-vantagem-na-lideranca-do-brasileirao"},
+  {"name":"Nicolás de la Cruz","position":"MEI","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016"},
+  {"name":"Victor Hugo","position":"MEI","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016"},
+  {"name":"Bruno Henrique","position":"ATA","lateRole":true},
+  {"name":"Pedro","position":"ATA","lateRole":true,"competitionGoals":21,"statsSource":"https://www.flamengo.com.br/flamengo/noticias/futebol/pedro-conquista-artilharia-do-campeonato-brasileiro-2026"},
+  {"name":"Samuel Lino","position":"ATA","lateRole":true,"competitionApps":37,"competitionGoals":14,"competitionAssists":9,"statsSource":"https://www.flamengo.com.br/flamengo/noticias/futebol/samuel-lino-e-eleito-bola-de-ouro-e-flamengo-amplia-recorde-historico-na-premiacao"},
+  {"name":"Luiz Araújo","position":"ATA","source":"https://www.flamengo.com.br/noticias/futebol/flamengo-vence-o-gremio-no-maracana-e-amplia-vantagem-na-lideranca-do-brasileirao"},
+  {"name":"Gonzalo Plata","position":"ATA","source":"https://www.cbf.com.br/futebol-brasileiro/times/campeonato-brasileiro/serie-a/2026/20016"},
+  {"name":"Joaquín Freitas","position":"ATA","signedDuringSeason":true,"source":"https://www.flamengo.com.br/noticias/futebol/flamengo-apresenta-freitas-e-valencia-a-imprensa-no-ninho-do-urubu"},
+  {"name":"Anthony Valencia","position":"ATA","signedDuringSeason":true,"source":"https://www.flamengo.com.br/noticias/futebol/flamengo-apresenta-freitas-e-valencia-a-imprensa-no-ninho-do-urubu"},
+ ]},
+};
+
+return {seasonEndSquads2026};
+})();
 const module_squads2026 = (()=>{
+const {seasonEndSquads2026} = module_squad_snapshots_2026;
 // Public club rosters and official 2026 match reports. This is a 2026
 // reference snapshot, not a claim that all players were registered in January.
 const profiles={
@@ -1684,7 +1986,64 @@ function applyRosterNames(roster,club){
  }
 }
 
-return {applyRosterNames};
+// The original 24-slot seed remains the template for clubs not yet reviewed.
+// For verified snapshots, re-use a historical anchor only for the same person.
+const nameKey=name=>String(name).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
+function applySeasonEndRoster(roster,club,clubRating) {
+ const snapshot=seasonEndSquads2026[club];
+ if(!snapshot)return false;
+ const historical=new Map(roster.filter(p=>p.reference).map(p=>[nameKey(p.name),p]));
+ const defaults=roster.slice(), used=new Set();
+ const positional=Object.fromEntries(['GOL','LAT','ZAG','MEI','ATA'].map(pos=>[pos,defaults.filter(p=>p.pos===pos)]));
+ const preferred=(row,i)=>positional[row.position][i%positional[row.position].length];
+ // Keep six acquisition slots under the existing 30-player registration cap.
+ // Prefer confirmed regulars and retain positional coverage before filling depth.
+ const rating=row=>{
+  const apps=row.competitionApps??(row.seasonApps==null?null:row.seasonApps*.66);
+  return (row.lateRole?32:0)+(row.signedDuringSeason?7:0)+(row.established?11:0)+(row.seasonHighlight?9:0)
+   +(historical.has(nameKey(row.name))?8:0)+Math.min(38,apps??8)*1.3
+   +Math.min(12,row.competitionGoals??row.seasonGoals??0)*.55
+   +Math.min(5,(row.clubCareerApps??0)/24);
+ };
+ const rows=snapshot.players.map((row,i)=>({row,i,score:rating(row)}));
+ const ranked=[...rows].sort((a,b)=>b.score-a.score||a.i-b.i);
+ const selected=new Set();
+ for(const [pos,count] of Object.entries({GOL:3,LAT:4,ZAG:4,MEI:6,ATA:4})){
+  for(const pick of ranked.filter(x=>x.row.position===pos).slice(0,count))selected.add(pick.i);
+ }
+ for(const pick of ranked){if(selected.size>=24)break;if(pick.row.position!=='GOL')selected.add(pick.i);}
+ const rebuilt=rows.filter(x=>selected.has(x.i)).map(({row,i},j)=>{
+  const prior=historical.get(nameKey(row.name));
+  // Retain stable IDs for historical anchors. Never attach an old player's anchor to a different name.
+  const slot=prior??preferred(row,i);
+  const id=prior?.id??club+'-'+(24+i);
+  if(used.has(id))throw new Error('Duplicate ID in verified squad '+club);
+  used.add(id);
+  const p={...slot,id,number:j+1,name:row.name,pos:row.position,rosterSource:row.source??snapshot.source,rosterCheckedAt:snapshot.checkedAt};
+  if(!prior){
+   delete p.reference;
+   // Unobserved athletes get a conservative club-based score, never a game rating invented from the site.
+   const positionOffset=row.position==='GOL'?0:-1;
+   // Supports differences in depth but doesn't pretend sparse records establish
+   // a player's exact quality. Usage/ratings are calibrated separately.
+   const hasObservedRole=row.lateRole||Number.isInteger(row.competitionApps)||Number.isInteger(row.seasonApps);
+   const uncertainDepth=hasObservedRole?0:row.position==='GOL'?-3:-2;
+   p.overall=Math.round(clubRating+positionOffset+uncertainDepth+(row.lateRole?3:0)+(row.established?2:0)+(row.clubCareerApps>=100?2:row.clubCareerApps>=30?1:0));
+   p.potential=p.overall+7;
+  }
+  if(row.birthDate)Object.assign(p,{birthDate:row.birthDate,birthSource:row.birthSource??row.source??snapshot.source});
+  if(row.detail)p.rosterPosition=row.detail;
+  if(row.secondaryPosition)p.secondaryPositions=[row.secondaryPosition];
+  return p;
+ });
+ roster.splice(0,roster.length,...rebuilt);
+ return true;
+}
+function squadSeasonEvidence(club,name){
+ return seasonEndSquads2026[club]?.players.find(p=>nameKey(p.name)===nameKey(name))??null;
+}
+
+return {applyRosterNames,applySeasonEndRoster,squadSeasonEvidence};
 })();
 const module_sofascale = (()=>{
 // The 0–100 numbers are Cancha simulation ratings, never Sofascore ratings.
@@ -1702,7 +2061,7 @@ function simulatedSquadAge(id,year,pos){
  const pool=pos==='GOL'?keeperAge:outfieldAge;
  return pool[Math.floor(seededFraction(year+'|idade|'+id)*pool.length)];
 }
-function seniorGameRatings(player,clubRating,{year=2026,verifiedPlayer=null,verifiedTeam=null,generated=false}={}){
+function seniorGameRatings(player,clubRating,{year=2026,verifiedPlayer=null,verifiedTeam=null,generated=false,seasonEvidence=null}={}){
  const {age,pos,id}=player;
  const keeper=pos==='GOL',peakAge=keeper?30:27;
  const youth=generated?Math.max(0,23-age)*(keeper?.65:.77):Math.max(0,20-age)*.5;
@@ -1718,7 +2077,19 @@ function seniorGameRatings(player,clubRating,{year=2026,verifiedPlayer=null,veri
     &&Number.isInteger(verifiedPlayer.sampleGames)&&verifiedPlayer.sampleGames>=6));
  const sampleWeight=!observedPlayer?0:Number.isInteger(verifiedPlayer.sampleGames)?clamp(verifiedPlayer.sampleGames/18,.35,1):.62;
  const performance=observedPlayer?clamp((rawPersonal-(observedTeam?teamRating:6.8))*5,-3,4)*sampleWeight:0;
- const overall=Math.round(clamp(calibratedRating(player.overall,2026)-youth-late+teamAdjustment+performance,27,86));
+ // Competition appearances signal how much to trust the evidence. Goal production
+ // is compared within role; keep the entire adjustment small and separate from live form.
+ const league=Number.isInteger(seasonEvidence?.competitionApps);
+ const apps=league?seasonEvidence.competitionApps:seasonEvidence?.seasonApps;
+ const goals=seasonEvidence?.competitionGoals??seasonEvidence?.seasonGoals;
+ const assists=seasonEvidence?.competitionAssists??seasonEvidence?.seasonAssists;
+ const leagueEquivalent=league?apps:apps*.65;
+ const hasApps=Number.isInteger(apps)&&apps>=0&&apps<=(league?38:80);
+ const exposure=hasApps?clamp((leagueEquivalent-15)/8,-2.4,2.4):0;
+ const scoring=Number.isInteger(goals)&&goals>=0&&goals<=60&&pos!=='GOL'
+  ?clamp((goals+(Number.isInteger(assists)?assists*.45:0))/(pos==='ATA'?6:4),0,2)*(hasApps?clamp(leagueEquivalent/18,0,1):.75):0;
+ const evidence=clamp(exposure+scoring+(seasonEvidence?.seasonHighlight?.8:0),-2.4,3);
+ const overall=Math.round(clamp(calibratedRating(player.overall,2026)-youth-late+teamAdjustment+performance+evidence-(seasonEvidence&&!player.reference?clamp((22-age)*.7,0,4):0),27,86));
  const oldRoom=Math.max(0,player.potential-player.overall);
  const stable=seededFraction(year+'|potencial|'+id);
  const ageRoom=age<=18?14:age<=20?11:age<=22?9:age<=24?7:age<peakAge?5:age<=peakAge+2?3:age<=peakAge+5?2:1;
@@ -1787,7 +2158,7 @@ return {SOFA_2026_BRL_PER_EUR,SOFA_2026_FX_SOURCE,sofaPlayer2026,sofaTeam2026};
 })();
 const module_economy = (()=>{
 const {refreshAge} = module_player_age;
-const {applyRosterNames} = module_squads2026;
+const {applyRosterNames,applySeasonEndRoster,squadSeasonEvidence} = module_squads2026;
 const {CLUBS_2026} = module_data;
 const {seniorGameRatings,simulatedSquadAge} = module_sofascale;
 const {sofaPlayer2026,sofaTeam2026,SOFA_2026_BRL_PER_EUR,SOFA_2026_FX_SOURCE} = module_sofascore_reference;
@@ -1916,7 +2287,7 @@ function marketValue(p){
   if(p.reference)price=p.reference.valueBRL*unscaledValue(p)/unscaledValue(p.reference)*(p.marketScale??1);
   return Math.max(10000,Math.round(price*club/1000)*1000);
 }
-function calibrateSquad(roster,club,year,startYear=year){
+function calibrateSquad(roster,club,year,startYear=year,rosterVersion=2){
   const historical=startYear===2026?players2026:players2024;
   const squadMillions=startYear===2026?squad2026:squad2024;
   if(year===startYear&&(year===2024||year===2026)){
@@ -1930,7 +2301,12 @@ function calibrateSquad(roster,club,year,startYear=year){
       Object.assign(player,{name,age,overall,potential,reference:{key,sourceDate,sourceUrl,valueBRL,quoted:quoted*1e6,currency:euro?'EUR':'BRL',age,overall,potential}});
     }
   }
-  if(year===2026&&startYear===2026)applyRosterNames(roster,club);
+  // Expansion to the official squad size must not inflate the modeled market
+  // for unquoted clubs; preserve its seeded total while updating player shares.
+  const opening=year===2026&&startYear===2026;
+  const seedValue=opening&&!squadMillions[club]?roster.reduce((sum,p)=>sum+(p.reference?.valueBRL??unscaledValue(p)),0):null;
+  const refreshed=opening&&rosterVersion>=2&&applySeasonEndRoster(roster,club,modernClubRatings.get(club));
+  if(opening&&!refreshed)applyRosterNames(roster,club);
   for(const p of roster){
     if(refreshAge(p,year+'-01-05',club)&&p.reference)p.reference.age=p.age;
   }
@@ -1943,7 +2319,7 @@ function calibrateSquad(roster,club,year,startYear=year){
       const player=opening&&curated?sofaPlayer2026(club,p.name):null;
       if(!curated)p.age=simulatedSquadAge(p.id,year,p.pos);
       const {overall,potential,basis}=seniorGameRatings(p,modernClubRatings.get(club),{
-        year,verifiedPlayer:player,verifiedTeam:team,generated:!curated
+        year,verifiedPlayer:player,verifiedTeam:team,generated:!curated,seasonEvidence:refreshed?squadSeasonEvidence(club,p.name):null
       });
       Object.assign(p,{overall,potential,ratingBasis:basis});
       if(basis!=='simulation')p.ratingReference=basis==='sofascore-player'
@@ -1963,7 +2339,15 @@ function calibrateSquad(roster,club,year,startYear=year){
       }
     }
   }
-  if(!squadMillions[club])return startYear===2026?rebalanceBrazil(roster,club):roster;
+  if(!squadMillions[club]){
+    if(refreshed&&seedValue){
+      const unquoted=roster.filter(p=>!p.reference);
+      const remaining=seedValue-roster.reduce((sum,p)=>sum+(p.reference?.valueBRL??0),0);
+      const current=unquoted.reduce((sum,p)=>sum+unscaledValue(p),0);
+      if(current)for(const p of unquoted)p.marketScale=Math.max(.15,remaining/current);
+    }
+    return startYear===2026?rebalanceBrazil(roster,club):roster;
+  }
   const rest=roster.filter(p=>!p.reference);
   const referenceTotal=roster.reduce((sum,p)=>sum+(p.reference?.valueBRL??0),0);
   const fallbackBase=rest.reduce((sum,p)=>sum+unscaledValue(p),0);
@@ -2861,6 +3245,43 @@ function shouldRetire(player,year){
 
 return {academyCandidates,emergencyAcademyPlayer,annualAcademyUsed,chooseAcademyProspects,pruneCpuRosterForAcademy,addAcademyPlayers,retirementRisk,shouldRetire};
 })();
+const module_market_form = (()=>{
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+// Aggregate the last six results per club once per read of a given game/round.
+// A different restore (server requests or another career) has its own cache.
+const cache=new WeakMap();
+function recentClubs(game,through){
+ let current=cache.get(game);
+ const key=game.year+':'+through;
+ if(current?.key===key)return current.byClub;
+ const byClub=new Map();
+ function add(id,match,scored,conceded){
+  if(!byClub.has(id))byClub.set(id,[]);
+  byClub.get(id).push({round:match.round,points:scored>conceded?3:scored===conceded?1:0});
+ }
+ for(const m of game.schedule??[]){
+  if(m.round>through||!Number.isInteger(m.hg)||!Number.isInteger(m.ag))continue;
+  add(m.home,m,m.hg,m.ag);add(m.away,m,m.ag,m.hg);
+ }
+ for(const [id,rows] of byClub)byClub.set(id,rows.sort((a,b)=>b.round-a.round).slice(0,6));
+ current={key,byClub};cache.set(game,current);return byClub;
+}
+function clubMarketTrend(game,club=game.clubId,through=game.round-1){
+ if(game?.startYear!==2026||through<1)return 0;
+ const rows=recentClubs(game,through).get(club)??[];
+ return +clamp(rows.reduce((n,m)=>n+m.points-1.35,0)*.012,-.085,.115).toFixed(4);
+}
+function applyClubMarketTrend(roster,game,club=game.clubId,through=game.round-1){
+ const trend=clubMarketTrend(game,club,through);
+ for(const p of roster){
+  if(trend)p.marketClubTrend=trend;
+  else delete p.marketClubTrend;
+ }
+ return trend;
+}
+
+return {clubMarketTrend,applyClubMarketTrend};
+})();
 const module_match_balance = (()=>{
 // A/B/C profiles informed by full CBF league tables; D is a conservative game-design setting.
 // The background score generator and the live engine use the same division profile.
@@ -3720,43 +4141,6 @@ function settleIndividualTraining(game,plan,minutesById){
 
 return {TRAINING_DURATION_MS,scoreDrill,TEAM_TRAINING_REWARDS,trainingSummary,trainingState,startTraining,submitTraining,settleTraining};
 })();
-const module_market_form = (()=>{
-const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
-// Aggregate the last six results per club once per read of a given game/round.
-// A different restore (server requests or another career) has its own cache.
-const cache=new WeakMap();
-function recentClubs(game,through){
- let current=cache.get(game);
- const key=game.year+':'+through;
- if(current?.key===key)return current.byClub;
- const byClub=new Map();
- function add(id,match,scored,conceded){
-  if(!byClub.has(id))byClub.set(id,[]);
-  byClub.get(id).push({round:match.round,points:scored>conceded?3:scored===conceded?1:0});
- }
- for(const m of game.schedule??[]){
-  if(m.round>through||!Number.isInteger(m.hg)||!Number.isInteger(m.ag))continue;
-  add(m.home,m,m.hg,m.ag);add(m.away,m,m.ag,m.hg);
- }
- for(const [id,rows] of byClub)byClub.set(id,rows.sort((a,b)=>b.round-a.round).slice(0,6));
- current={key,byClub};cache.set(game,current);return byClub;
-}
-function clubMarketTrend(game,club=game.clubId,through=game.round-1){
- if(game?.startYear!==2026||through<1)return 0;
- const rows=recentClubs(game,through).get(club)??[];
- return +clamp(rows.reduce((n,m)=>n+m.points-1.35,0)*.012,-.085,.115).toFixed(4);
-}
-function applyClubMarketTrend(roster,game,club=game.clubId,through=game.round-1){
- const trend=clubMarketTrend(game,club,through);
- for(const p of roster){
-  if(trend)p.marketClubTrend=trend;
-  else delete p.marketClubTrend;
- }
- return trend;
-}
-
-return {clubMarketTrend,applyClubMarketTrend};
-})();
 const module_engine = (()=>{
 const {applyClubMarketTrend} = module_market_form;
 const {enableCommercial,awardCommercialPrize,commercialActive,prepareCommercialRenewal} = module_commercial;
@@ -3808,7 +4192,7 @@ function shuffle(list,r=Math.random) {
   for(let i=list.length-1;i>0;i--){const j=randInt(0,i,r);[list[i],list[j]]=[list[j],list[i]];}
   return list;
 }
-function getSquad(id,year=START_YEAR,startYear=year) {
+function getSquad(id,year=START_YEAR,startYear=year,rosterVersion=2) {
   const club=startYear===2024?legacyClubs[id]:clubs[id];
   if (!club) throw Error('Clube desconhecido.');
   const r=seeded(hash(id+year));
@@ -3820,7 +4204,7 @@ function getSquad(id,year=START_YEAR,startYear=year) {
     const overall=clamp(Math.round(club.rating+randInt(-8,6,r)),32,93);
     return {id:id+'-'+i,name,pos,number:i+1,age:randInt(17,35,r),overall,potential:Math.min(99,overall+randInt(1,10,r)),fitness:randInt(92,100,r),goals:0,apps:0,blocked:0,yellows:0,form:6.5,progress:0,lastRating:null,lastGain:0};
   });
-  return club.external?europeanSquad(roster,club,year):calibrateSquad(roster,id,year,startYear);
+  return club.external?europeanSquad(roster,club,year):calibrateSquad(roster,id,year,startYear,rosterVersion);
 }
 function formationRoles(formation) {
   const rows=formation.split('-').map(Number);
@@ -3967,7 +4351,7 @@ function worldClub(game,id){
   if(!modernMarket)return {clubId:id,year:game.year,through:0,balance:club.finance,roster:getSquad(id,game.year,baseYear)};
   const calendar=transferCalendar(game,id);
   const through=calendar.windows.filter(w=>w.start<=calendar.date).length;
-  let state=cached?structuredClone(cached):{clubId:id,year:2026,through:0,balance:club.finance,roster:getSquad(id,2026,2026)};
+  let state=cached?structuredClone(cached):{clubId:id,year:2026,through:0,balance:club.finance,roster:getSquad(id,2026,2026,game.rosterVersion??1)};
   while(state.year<game.year){
     for(let w=state.through+1;w<=2;w++)addCpuAcademy(state,id,state.year,w,(state.loanReturns?.length??0)+(state.transferIntake?.length??0));
     for(const p of state.roster)refreshAge(p,state.year+'-12-31',id);
@@ -4072,7 +4456,7 @@ function startSeason(g){
     if(c.id===g.clubId)continue;
     const state=modern(g)&&g.year>2026?worldClub(g,id):null;
     if(state&&g.worldClubs?.[id])g.worldClubs[id]=state;
-    const roster=state?.roster??(g.worldClubs?.[id]?worldClub(g,id).roster:getSquad(c.id,g.year,g.startYear??2024));
+    const roster=state?.roster??(g.worldClubs?.[id]?worldClub(g,id).roster:getSquad(c.id,g.year,g.startYear??2024,g.rosterVersion??1));
     const eleven=new Set(bestEleven(roster,'4-4-2'));
     g.aiStrength[c.id]=roster.filter(p=>eleven.has(p.id)).reduce((total,p)=>total+p.overall,0)/11;
   }
@@ -4091,7 +4475,7 @@ function newGame(clubId='gremio',startYear=START_YEAR,competitionRules=2,calenda
   const club=database.find(c=>c.id===clubId);
   if(!club)throw Error('O clube não participa desta temporada.');
   const roster=getSquad(clubId,startYear,startYear);
-  return startSeason({year:startYear,startYear,...(startYear===2026?{competitionRules,calendarSeed:calendarSeed??crypto.randomUUID()}:{}),clubId,trainingSeed:crypto.randomUUID(),divisionById:Object.fromEntries(database.map(c=>[c.id,c.division])),dGroups:Object.fromEntries(database.filter(c=>c.division==='D').map(c=>[c.id,Number(c.group)])),formation:'4-4-2',lineup:bestEleven(roster,'4-4-2'),roster,history:[],balance:Number(club.finance)||club.rating*club.rating*2000});
+  return startSeason({year:startYear,startYear,...(startYear===2026?{competitionRules,calendarSeed:calendarSeed??crypto.randomUUID(),rosterVersion:2}:{}),clubId,trainingSeed:crypto.randomUUID(),divisionById:Object.fromEntries(database.map(c=>[c.id,c.division])),dGroups:Object.fromEntries(database.filter(c=>c.division==='D').map(c=>[c.id,Number(c.group)])),formation:'4-4-2',lineup:bestEleven(roster,'4-4-2'),roster,history:[],balance:Number(club.finance)||club.rating*club.rating*2000});
 }
 const fixtures=g=>g.schedule.filter(m=>m.round===g.round);
 function table(g,ids,matches,headToHead=true) {
@@ -4887,6 +5271,59 @@ function renewPlayerContract(game,body){
 }
 
 return {publicContractTerms,renewalTerms,activeContractTalks,renewPlayerContract};
+})();
+const module_tactical_fit = (()=>{
+const {positionMultiplier} = module_positions;
+const {playerProfile} = module_player_profile;
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+const traits={
+ press:['corredor','recuperador'], transition:['corredor','vertical','cruzador'],
+ possession:['jogo-de-pes','saia-jogando','armador'], block:['bloqueador','recuperador','reflexos']
+};
+const tacticalStyles=Object.freeze(Object.keys(traits));
+
+// Only evaluate the selected XI (or players currently on the pitch). Do not
+// award a scouting click, roster depth, or any bonus for visiting a screen.
+function tacticalLineup(players){
+ const p=players.filter(p=>p.assignment!=='GOL'), fit=p=>positionMultiplier(p,p.assignment??p.pos);
+ const coverage=roles=>p.reduce((n,x)=>n+(roles.includes(x.assignment??x.pos)?fit(x):0),0);
+ const fitness=p.length?p.reduce((n,x)=>n+(Number.isFinite(x.fitness)?x.fitness:85),0)/p.length:72;
+ const wrong=p.filter(x=>fit(x)<.85).length;
+ const speciality=Object.fromEntries(Object.entries(traits).map(([key,ids])=>[key,players.filter(p=>fit(p)>=.85&&ids.includes(playerProfile(p)?.id)).length]));
+ return {fitness,wrong,defense:coverage(['ZAG','LAT']),middle:coverage(['MEI']),attack:coverage(['ATA']),speciality};
+}
+function tacticalFit(style,shape){
+ if(!Object.hasOwn(traits,style))return 0;
+ const {fitness,wrong,defense,middle,attack,speciality}=shape;
+ const trait=Math.min(2,speciality[style]??0)*.012;
+ const fit=style==='press'? (fitness-82)*.003+(middle-3)*.014 :
+   style==='transition'?(attack-1.5)*.027+(fitness-82)*.0009:
+   style==='possession'?(middle-3)*.029:
+   (defense-3.5)*.030;
+ return clamp(fit+trait-wrong*.009,-.10,.075);
+}
+function tacticalMoment(style,posture,shape,margin,minute,crowd=0){
+ const fit=tacticalFit(style,shape);
+ const committing=posture==='attacking'||posture==='allout';
+ const late=minute>=64;
+ const closing=late&&margin>0&&posture==='defensive';
+ const chasing=late&&margin<0&&committing;
+ const tired=clamp((79-shape.fitness)/21,0,1);
+ const support=clamp(crowd,0,1);
+ const supportWhenNeeded=(margin>=0||minute>=48)?support:0;
+ return {
+  volume:clamp(fit*.72+(chasing?.020:0)-(committing?tired*.044:0)+(committing?supportWhenNeeded*.025:0),-.10,.09),
+  protect:clamp(fit*.46+(closing&&shape.defense>=3.5?.026:0)-(committing?tired*.048:0),-.09,.065),
+  control:clamp(fit*.10+(!committing&&closing?.003:0),-.012,.012),
+  sharpness:clamp(fit*.055+(committing?supportWhenNeeded*.0025:0),-.006,.006)
+ };
+}
+function crowdLevel(gate){
+ const attendance=Number(gate?.attendance),capacity=Number(gate?.capacity);
+ return capacity>0&&Number.isFinite(attendance)?clamp((attendance/capacity-.30)/.70+(gate.promotion?.08:0),0,1):0;
+}
+
+return {tacticalStyles,tacticalLineup,tacticalFit,tacticalMoment,crowdLevel};
 })();
 const module_financial_projection = (()=>{
 const {monthlyOperatingCost} = module_operations;
@@ -5939,59 +6376,6 @@ function specialMarket(g,action,body){
 }
 
 return {cpuListingPrice,saleAsking,recruitmentNeed,incomingTransferHolds,jointRegistration,roundIncomingOffers,rivalClubs,sportingInterest,deskClubView,searchPositionLabel,deskSearchPlayers,deskView,settlePendingTransfers,terminationQuote,deskAction,loanQuote,freeAgentOffers};
-})();
-const module_tactical_fit = (()=>{
-const {positionMultiplier} = module_positions;
-const {playerProfile} = module_player_profile;
-const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
-const traits={
- press:['corredor','recuperador'], transition:['corredor','vertical','cruzador'],
- possession:['jogo-de-pes','saia-jogando','armador'], block:['bloqueador','recuperador','reflexos']
-};
-const tacticalStyles=Object.freeze(Object.keys(traits));
-
-// Only evaluate the selected XI (or players currently on the pitch). Do not
-// award a scouting click, roster depth, or any bonus for visiting a screen.
-function tacticalLineup(players){
- const p=players.filter(p=>p.assignment!=='GOL'), fit=p=>positionMultiplier(p,p.assignment??p.pos);
- const coverage=roles=>p.reduce((n,x)=>n+(roles.includes(x.assignment??x.pos)?fit(x):0),0);
- const fitness=p.length?p.reduce((n,x)=>n+(Number.isFinite(x.fitness)?x.fitness:85),0)/p.length:72;
- const wrong=p.filter(x=>fit(x)<.85).length;
- const speciality=Object.fromEntries(Object.entries(traits).map(([key,ids])=>[key,players.filter(p=>fit(p)>=.85&&ids.includes(playerProfile(p)?.id)).length]));
- return {fitness,wrong,defense:coverage(['ZAG','LAT']),middle:coverage(['MEI']),attack:coverage(['ATA']),speciality};
-}
-function tacticalFit(style,shape){
- if(!Object.hasOwn(traits,style))return 0;
- const {fitness,wrong,defense,middle,attack,speciality}=shape;
- const trait=Math.min(2,speciality[style]??0)*.012;
- const fit=style==='press'? (fitness-82)*.003+(middle-3)*.014 :
-   style==='transition'?(attack-1.5)*.027+(fitness-82)*.0009:
-   style==='possession'?(middle-3)*.029:
-   (defense-3.5)*.030;
- return clamp(fit+trait-wrong*.009,-.10,.075);
-}
-function tacticalMoment(style,posture,shape,margin,minute,crowd=0){
- const fit=tacticalFit(style,shape);
- const committing=posture==='attacking'||posture==='allout';
- const late=minute>=64;
- const closing=late&&margin>0&&posture==='defensive';
- const chasing=late&&margin<0&&committing;
- const tired=clamp((79-shape.fitness)/21,0,1);
- const support=clamp(crowd,0,1);
- const supportWhenNeeded=(margin>=0||minute>=48)?support:0;
- return {
-  volume:clamp(fit*.72+(chasing?.020:0)-(committing?tired*.044:0)+(committing?supportWhenNeeded*.025:0),-.10,.09),
-  protect:clamp(fit*.46+(closing&&shape.defense>=3.5?.026:0)-(committing?tired*.048:0),-.09,.065),
-  control:clamp(fit*.10+(!committing&&closing?.003:0),-.012,.012),
-  sharpness:clamp(fit*.055+(committing?supportWhenNeeded*.0025:0),-.006,.006)
- };
-}
-function crowdLevel(gate){
- const attendance=Number(gate?.attendance),capacity=Number(gate?.capacity);
- return capacity>0&&Number.isFinite(attendance)?clamp((attendance/capacity-.30)/.70+(gate.promotion?.08:0),0,1):0;
-}
-
-return {tacticalStyles,tacticalLineup,tacticalFit,tacticalMoment,crowdLevel};
 })();
 const module_live = (()=>{
 const {tacticalLineup,tacticalMoment,crowdLevel} = module_tactical_fit;
