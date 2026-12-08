@@ -454,22 +454,79 @@ body.open .arena-shell .shade{z-index:100;pointer-events:auto}
 /* 2.3.4 – clear market actions and persistent, non-blocking receipts */
 .market-navigation{display:grid;gap:8px;margin:12px 0 18px}.market-nav-main{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.market-nav-main .market-nav-tab{min-height:64px;display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:4px;text-align:left;padding:10px;white-space:normal}.market-nav-tab small{font-size:.75rem;font-weight:400;color:var(--sub);line-height:1.25}.market-nav-extra{display:flex;flex-wrap:wrap;gap:6px}.market-nav-extra .tab{min-height:40px;white-space:normal}.market-club-picker{margin:14px 0;padding:10px 0;border-top:1px solid var(--border)}.market-club-picker summary{cursor:pointer;font-weight:700;padding:8px 0}.transfer-feedback{position:fixed;top:calc(65px + env(safe-area-inset-top,0px));right:14px;z-index:112;max-width:min(440px,calc(100vw - 28px));padding:13px 14px;background:var(--panel2);color:var(--text);border:1px solid var(--border);border-left:5px solid var(--accent);box-shadow:0 6px 25px #0007;border-radius:9px;display:flex;align-items:center;gap:12px;pointer-events:none}.transfer-feedback.neutral{border-left-color:#c4ac62}.transfer-feedback.error{border-left-color:#e36e6e}.transfer-feedback strong{display:block;font-size:1rem}.transfer-feedback p{font-size:.88rem;margin:5px 0 0;overflow-wrap:anywhere}.transfer-feedback button{pointer-events:auto;min-width:44px;min-height:44px;flex-shrink:0}.transfer-feedback>div{min-width:0;flex:1}
 @media(max-width:760px){.market-nav-main{gap:5px}.market-nav-main .market-nav-tab{padding:8px 6px;min-height:68px;font-size:.88rem}.market-nav-tab small{font-size:.68rem}.market-nav-extra{gap:5px}.market-nav-extra .tab{font-size:.82rem;padding:7px 9px}.transfer-feedback{top:calc(58px + env(safe-area-inset-top,0px));left:10px;right:10px;max-width:none}}
-</style></head><body><nav id="acr-account-bar" hidden class="box pad" style="margin:.6rem auto;max-width:72rem;display:flex;justify-content:space-between;gap:.6rem" aria-label="Conta da liga"><a class="small" href="./">Carreira individual</a><button id="acr-league-logout" class="small" type="button">Sair da liga online</button></nav><main id="acr-league-gate" class="box pad" style="max-width:34rem;margin:10vh auto;padding:1.25rem"><p class="eyebrow">AMIGOS DO CELSO ROTH</p><h1>Liga com amigos</h1><p id="acr-league-welcome">Crie uma sala por convite e dispute o mesmo campeonato.</p><button id="acr-league-login" class="primary" disabled type="button">Entrar com Google</button><p id="acr-league-state" role="status">Preparando o login…</p><a class="small" href="./">Voltar à carreira individual</a></main><style>#acr-account-bar[hidden],#acr-league-gate[hidden],#app[hidden]{display:none!important}</style><div id="app" hidden><div class="loading">Preparando o vestiário…</div></div><div id="toast" role="status" aria-live="polite"></div><script src="./cloud-config.js"></script><script>'use strict';
+</style></head><body><nav id="acr-account-bar" hidden class="box pad" style="margin:.6rem auto;max-width:72rem;display:flex;justify-content:space-between;gap:.6rem" aria-label="Conta da liga"><a class="small" href="./">Carreira individual</a><button id="acr-league-logout" class="small" type="button">Sair da liga online</button></nav><main id="acr-league-gate" class="box pad" style="max-width:34rem;margin:10vh auto;padding:1.25rem"><p class="eyebrow">AMIGOS DO CELSO ROTH</p><h1>Liga com amigos</h1><p id="acr-league-welcome">Crie uma sala por convite e dispute o mesmo campeonato.</p><button id="acr-league-login" class="primary" disabled type="button">Entrar com Google</button><form id="acr-email-form" hidden style="margin:1rem 0"><h2>Entrar com e-mail</h2><label>E-mail<input class="field" type="email" name="email" autocomplete="email" required></label><label>Senha do jogo<input class="field" type="password" name="password" autocomplete="current-password" maxlength="128"></label><small>Primeira vez? Crie uma senha para o jogo, diferente da sua senha do Google.</small><div class="actions"><button class="primary" type="submit" value="signin">Entrar</button><button class="small" type="submit" value="register">Criar conta</button><button class="small" type="submit" value="reset">Esqueci a senha</button></div></form><section id="acr-verify" hidden><h2>Confirme seu e-mail</h2><div class="actions"><button class="primary" id="acr-check-email" type="button">Já confirmei</button><button class="small" id="acr-resend" type="button">Reenviar e-mail</button><button class="small" id="acr-change-email" type="button">Trocar e-mail</button></div></section><p id="acr-league-state"  role="status">Preparando o login…</p><a class="small" href="./">Voltar à carreira individual</a></main><style>#acr-account-bar[hidden],#acr-league-gate [hidden],#acr-league-gate[hidden],#app[hidden]{display:none!important}</style><div id="app" hidden><div class="loading">Preparando o vestiário…</div></div><div id="toast" role="status" aria-live="polite"></div><script src="./cloud-config.js"></script><script>'use strict';
+(() => {
+ const recover='Se você já usava o Google com este e-mail, pode definir uma senha do jogo em “Esqueci a senha”. Use o mesmo e-mail para manter o acesso.';
+ const messages={
+  'auth/invalid-email':'Confira o endereço de e-mail.',
+  'auth/invalid-credential':'E-mail ou senha do jogo não conferem. Se é seu primeiro acesso por e-mail, toque em Criar conta.',
+  'auth/email-already-in-use':'Já existe uma conta com este e-mail. '+recover,
+  'auth/weak-password':'Crie uma senha do jogo com pelo menos 8 caracteres.',
+  'auth/too-many-requests':'Muitas tentativas. Aguarde alguns minutos antes de tentar de novo.',
+  'auth/network-request-failed':'Sem conexão com o Firebase. Confira a internet e tente novamente.',
+  'auth/operation-not-allowed':'O login por e-mail ainda não está disponível. Tente novamente em instantes.'
+ };
+ const msg=e=>messages[e?.code]||'Não consegui concluir esta etapa. Tente de novo.';
+ globalThis.acrLeagueEmail=function(F,auth,{note,onUser,root=document}){
+  const form=root.querySelector('#acr-email-form'),email=form.elements.email,pwd=form.elements.password;
+  const buttons=[...form.querySelectorAll('button')], pending=root.querySelector('#acr-verify'),
+   resend=root.querySelector('#acr-resend'),again=root.querySelector('#acr-check-email'),change=root.querySelector('#acr-change-email');
+  const busy=(v)=>[...buttons,resend,again,change].forEach(x=>x.disabled=v);
+  const verificationUrl=()=>{const u=new URL(location.href);u.search='';u.hash='';return u.href;};
+  async function perform(fn){busy(true);try{await fn();}catch(e){note(msg(e));}finally{busy(false);}}
+  function show(user){
+   pending.hidden=!user;form.hidden=!!user;
+   if(user)note('Abra o e-mail de confirmação enviado para '+(user.email||'você')+'. Depois volte aqui e toque em “Já confirmei”.');
+  }
+  form.addEventListener('submit',e=>{
+   e.preventDefault();
+   const intent=e.submitter?.value||'signin',address=email.value.trim(),password=pwd.value;
+   if(intent!=='reset'&&password.length<8&&intent==='register'){note('Crie uma senha do jogo com pelo menos 8 caracteres.');return;}
+   if(intent!=='reset'&&!password){note('Digite a senha do jogo. Ela não é a senha do seu Gmail.');return;}
+   pwd.value='';
+   void perform(async()=>{
+    if(intent==='reset'){
+     await F.sendPasswordResetEmail(auth,address);
+     note('Se existir uma conta com esse endereço, o link para definir a senha foi enviado. Confira também a pasta Spam.');
+     return;
+    }
+    if(intent==='register'){
+     const credentials=await F.createUserWithEmailAndPassword(auth,address,password);
+     await F.sendEmailVerification(credentials.user,{url:verificationUrl()});
+     show(credentials.user);
+    }else{
+     const credentials=await F.signInWithEmailAndPassword(auth,address,password);
+     onUser(credentials.user);
+    }
+   });
+  });
+  resend.addEventListener('click',()=>void perform(async()=>{if(!auth.currentUser)return;await F.sendEmailVerification(auth.currentUser,{url:verificationUrl()});show(auth.currentUser);}));
+  again.addEventListener('click',()=>void perform(async()=>{
+   const user=auth.currentUser;if(!user)return;
+   await F.reload(user);
+   if(!user.emailVerified){note('O endereço ainda não foi confirmado. Abra o link do último e-mail e volte aqui.');return;}
+   await user.getIdToken(true); onUser(user);
+  }));
+  change.addEventListener('click',()=>void perform(async()=>{await F.signOut(auth);show(null);note('Digite o endereço que você quer usar.');}));
+  return {show};
+ };
+})();
+</script><script>'use strict';
 (() => {
  const endpoint='https://amigos-do-celso-ligas.evandromaurina.chatgpt.site';
  const sdk='https://www.gstatic.com/firebasejs/12.9.0/';
  const gate=document.querySelector('#acr-league-gate'),appRoot=document.querySelector('#app'),bar=document.querySelector('#acr-account-bar');
  const login=document.querySelector('#acr-league-login'),logout=document.querySelector('#acr-league-logout');
  const line=document.querySelector('#acr-league-state'),label=document.querySelector('#acr-league-welcome');
- let auth,provider,ready,boot,loadedUid=null;
+ let auth,provider,ready,boot,emailUi,loadedUid=null;
  const note=txt=>{line.textContent=txt;};
- const error=e=>e?.code==='auth/popup-blocked'?'Abra este link diretamente no Chrome ou Safari e tente de novo.':e?.code==='auth/popup-closed-by-user'?'A janela do Google foi fechada. Toque para tentar de novo.':'Não foi possível entrar. Confira sua conexão e tente de novo.';
+ const error=e=>e?.code==='auth/popup-blocked'?'A janela do Google foi bloqueada. Use o formulário de e-mail nesta tela.':e?.code==='auth/popup-closed-by-user'?'A janela do Google foi fechada. Você pode entrar com seu e-mail sem abrir outra janela.':'Não foi possível entrar. Confira sua conexão e tente de novo.';
  const invite=new URLSearchParams(location.search).get('liga');
- if(invite&&/^[A-Fa-f0-9]{12}$/.test(invite))label.textContent='Convite recebido. Entre com Google para assumir um clube na liga.';
+ if(invite&&/^[A-Fa-f0-9]{12}$/.test(invite))label.textContent='Convite recebido. Entre na sua conta para assumir um clube na liga.';
  globalThis.acrLeagueFetch=async function(path,options={}){
   await ready;
   const user=auth?.currentUser;
-  if(!user)throw Error('Entre com Google para abrir a sua liga.');
+  if(!user?.emailVerified)throw Error('Entre com um e-mail confirmado para abrir a sua liga.');
   if(typeof path!=='string'||!/^[-a-z]+(?:\/[-a-z]+)*(?:\?[^#]*)?$/.test(path))throw Error('Recurso inválido.');
   let resp; const make=async(force=false)=>{
    const h=new Headers(options.headers);h.set('X-ACR-Token',await user.getIdToken(force));
@@ -480,13 +537,17 @@ body.open .arena-shell .shade{z-index:100;pointer-events:auto}
   return resp;
  };
  function onUser(user){
+  if(user&&!user.emailVerified){
+   gate.hidden=false;bar.hidden=true;appRoot.hidden=true;login.hidden=true;
+   emailUi?.show(user);return;
+  }
   if(user){
-   gate.hidden=true;bar.hidden=false;appRoot.hidden=false;
+   login.hidden=false;emailUi?.show(null);gate.hidden=true;bar.hidden=false;appRoot.hidden=false;
    if(loadedUid&&loadedUid!==user.uid){location.reload();return;}
    if(!loadedUid){loadedUid=user.uid;void boot();}
   }else{
    if(loadedUid){location.reload();return;}
-   gate.hidden=false;bar.hidden=true;appRoot.hidden=true;note('Entre com a sua conta para continuar.');
+   gate.hidden=false;bar.hidden=true;appRoot.hidden=true;login.hidden=false;emailUi?.show(null);note('Entre com seu e-mail ou com Google.');
   }
  }
  globalThis.acrLeagueGate=function(start){
@@ -503,6 +564,8 @@ body.open .arena-shell .shade{z-index:100;pointer-events:auto}
    logout.addEventListener('click',async()=>{
     logout.disabled=true;try{await F.signOut(auth);}catch{logout.disabled=false;}
    });
+   emailUi=globalThis.acrLeagueEmail(F,auth,{note,onUser});
+   document.querySelector('#acr-email-form').hidden=false;
    login.disabled=false;F.onAuthStateChanged(auth,onUser);
   }).catch(e=>{note(error(e));});
  };

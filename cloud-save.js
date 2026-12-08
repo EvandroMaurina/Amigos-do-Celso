@@ -51,13 +51,13 @@ function summary(backup){const g=backup?.record?.game;
  return {club:g.clubId,year:g.year,round:g.round};
 }
 function statusError(e){
- const choices={'auth/popup-blocked':'O navegador bloqueou a janela. Abra este link direto no Chrome ou Safari e tente novamente.','auth/popup-closed-by-user':'A janela de entrada foi fechada.','auth/unauthorized-domain':'O domínio do jogo ainda não foi autorizado.','permission-denied':'A conta não tem acesso a essa cópia.','unavailable':'Sem conexão com a nuvem. Seu progresso continua neste navegador.'};
+ const choices={'auth/popup-blocked':'O navegador bloqueou a janela do Google. Use o formulário de e-mail nesta tela.','auth/popup-closed-by-user':'A janela de entrada foi fechada.','auth/unauthorized-domain':'O domínio do jogo ainda não foi autorizado.','permission-denied':'A conta não tem acesso a essa cópia.','unavailable':'Sem conexão com a nuvem. Seu progresso continua neste navegador.'};
  if(e?.code==='acr/conflict')return e.message;
  if(e?.code)return choices[e.code]||'Não foi possível conectar à nuvem. Tente de novo.';
  return e?.message||'Não foi possível conectar à nuvem.';
 }
 function cloudFactory(makeAdapter){
- let adapter=null, init=null, uid=null, email='', state='Carreiras locais não são enviadas sem você escolher.', rows=[], open=false, panel, rowNodes;
+ let adapter=null, init=null, uid=null, waitingAccount=null, email='', state='Carreiras locais não são enviadas sem você escolher.', rows=[], open=false, panel, rowNodes;
  const timers=new Map(), running=new Map(), conflicts=new Set(), dirty=new Set();let epoch=0;
  const local=(p,d,o)=>globalThis.canchaLocalApi(p,d,o);
  function reportStatus(){
@@ -134,8 +134,15 @@ function cloudFactory(makeAdapter){
  function paint(){
   if(!panel||!open)return;
   const shell=panel.querySelector('[data-cloud-content]');shell.replaceChildren();
-  if(!uid){shell.append(el('p','Use o mesmo link em outro aparelho com a mesma conta Google. Sem entrar, o jogo continua salvando neste navegador.'),
-    action('Entrar com Google',()=>adapter.login(),'primary'));return;}
+  if(!uid){
+   shell.append(el('p','Use o mesmo link em outro aparelho com a mesma conta. Sem entrar, o jogo continua salvando neste navegador.'));
+   if(!waitingAccount)shell.append(action('Entrar com Google',()=>adapter.login(),'small'));
+   const slot=el('div');
+   slot.innerHTML='<form id="acr-email-form" hidden style="margin:1rem 0"><h2>Entrar com e-mail</h2><label>E-mail<input class="field" type="email" name="email" autocomplete="email" required></label><label>Senha do jogo<input class="field" type="password" name="password" autocomplete="current-password" maxlength="128"></label><small>Primeira vez? Crie uma senha para o jogo, diferente da sua senha do Google.</small><div class="actions"><button class="primary" type="submit" value="signin">Entrar</button><button class="small" type="submit" value="register">Criar conta</button><button class="small" type="submit" value="reset">Esqueci a senha</button></div></form><section id="acr-verify" hidden><h2>Confirme seu e-mail</h2><div class="actions"><button class="primary" id="acr-check-email" type="button">Já confirmei</button><button class="small" id="acr-resend" type="button">Reenviar e-mail</button><button class="small" id="acr-change-email" type="button">Trocar e-mail</button></div></section>';
+   shell.append(slot);
+   try{adapter.bindEmail(slot,status,session).show(waitingAccount);}catch{slot.replaceChildren(el('p','Não consegui carregar a opção de e-mail. Atualize a página.'));}
+   return;
+  }
   shell.append(el('p','Conta: '+email),el('p','Escolha quais carreiras enviar. Se você jogar a mesma carreira em dois lugares ao mesmo tempo, a cópia mais recente não é sobrescrita. A cópia local fica no aparelho, inclusive após sair.'));
   shell.append(action('Atualizar lista',refresh),action('Sair',()=>adapter.logout()));
   const cloudList=el('section');cloudList.append(el('h3','Na nuvem'));
@@ -176,8 +183,8 @@ function cloudFactory(makeAdapter){
  }
  function session(user){
   if(user){try{localStorage.setItem('acr-cloud-used-v1','1');}catch{}}
-  epoch++;uid=user?.uid??null;email=user?.email??'';rows=[];conflicts.clear();dirty.clear();timers.forEach(clearTimeout);timers.clear();
-  status(uid?'Escolha uma carreira para sincronizar.':'Conta desconectada. Seus dados locais não mudaram.');
+  epoch++;waitingAccount=user&&!user.emailVerified?user:null;uid=user?.emailVerified?user.uid:null;email=user?.email??'';rows=[];conflicts.clear();dirty.clear();timers.forEach(clearTimeout);timers.clear();
+  status(uid?'Escolha uma carreira para sincronizar.':waitingAccount?'Confirme seu e-mail antes de sincronizar.':'Entre com seu e-mail ou com Google. Seus dados locais não mudaram.');
   if(open)paint();
   if(uid){for(const id of pendingIds(uid))schedule(id,250);if(open)void refresh().catch(e=>status(statusError(e)));}
  }
@@ -223,7 +230,7 @@ async function firebase(){
  const app=A.initializeApp(config),auth=U.getAuth(app),db=D.getFirestore(app);
  const ref=(u,id)=>D.doc(db,'players',u,'careers',id), blob=(u,id)=>D.doc(db,'players',u,'snapshots',id);
  return {
-  listen:fn=>U.onAuthStateChanged(auth,fn),login:()=>U.signInWithPopup(auth,new U.GoogleAuthProvider()),logout:()=>U.signOut(auth),
+  listen:fn=>U.onAuthStateChanged(auth,fn),bindEmail:(root,note,onUser)=>globalThis.acrLeagueEmail(U,auth,{root,note,onUser}),login:()=>U.signInWithPopup(auth,new U.GoogleAuthProvider()),logout:()=>U.signOut(auth),
   read:async(u,id)=>{const s=await D.getDocFromServer(blob(u,id));return s.exists()?s.data():null;},
   list:async u=>{
    const result=[];let last=null;
