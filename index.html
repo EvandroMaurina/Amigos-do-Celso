@@ -554,6 +554,225 @@ function competitionStatsView(g,d){
 
 return {individualPrizeValues,clubIndividualPrizes,backgroundTeam,minimumGames,recordCompetitionRound,settleIndividualPrizes,competitionStatsView};
 })();
+const module_stadium_capacities_ab = (()=>{
+// Reference football capacities for the A/B clubs in the 2026 game catalog.
+// Where a federation publishes a standing licensed limit, prefer that to
+// historical records, structural maxima or ticket allotments for one match.
+const entry=(capacity,stadium,source)=>Object.freeze({capacity,stadium,source});
+// FERJ lists 73,534 for football across 2026 league operations; the concession manual lists 77,638 structural places.
+const maracana=entry(73534,'Maracanã','https://static.fferj.com.br/media/upload/transparencia/f8804320bed04ab5a1b649c374643b13.pdf#page=1');
+const castelao=entry(63903,'Arena Castelão','https://www.esporte.ce.gov.br/2023/01/27/arena-castelao-completa-10-anos-do-primeiro-jogo-apos-sua-modernizacao-para-a-copa-do-mundo/');
+const parana='https://federacaopr.com.br/competicoes/estadios/';
+const stadiumCapacitiesAB=Object.freeze({
+ gremio:entry(57387,'Arena do Grêmio','https://gremio.net/conteudo/index/18'),
+ internacional:entry(50848,'Beira-Rio','https://internacional.com.br/clube/beira-rio/gigante-para-sempre'),
+ flamengo:maracana,
+ palmeiras:entry(43713,'Allianz Parque','https://www.palmeiras.com.br/wp-content/uploads/2026/06/Relatorio-Palmeiras-2025-v8.pdf#page=74'),
+ botafogo:entry(41893,'Estádio Nilton Santos','https://static.fferj.com.br/media/upload/transparencia/b737587df3b24c7bb92a7e924a276c28.pdf#page=1'),
+ 'sao-paulo':entry(66795,'Morumbis','https://www.saopaulofc.net/estrutura/morumbis/'),
+ corinthians:entry(48905,'Neo Química Arena','https://www.neoquimicaarena.com.br/noticias/neo-quimica-arena-informa-aumento-de-capacidade-para-2025'),
+ cruzeiro:entry(62160,'Mineirão','https://www.agenciaminas.mg.gov.br/noticia/a-500-dias-da-copa-minas-gerais-ja-concluiu-a-reforma-de-dois-estadios-75977'),
+ 'atletico-mg':entry(46000,'Arena MRV','https://atletico.com.br/galo-e-destaque-em-ranking-mundial-da-sustentabilidade/'),
+ fluminense:maracana,
+ vasco:entry(22000,'São Januário','https://media.vasco.com.br/static/2023/03/RFP-AB.pdf#page=1'),
+ bahia:entry(50000,'Arena Fonte Nova','https://www.arenafontenova.com.br/sobre/'),
+ vitoria:entry(30618,'Barradão','https://www.ba.gov.br/sei/sites/site-sei/files/migracao_2024/arquivos/images/publicacoes/download/aed/bad_v34_n2.pdf#page=245'),
+ 'athletico-pr':entry(42372,'Arena da Baixada',parana),
+ // The Nabi Abi Chedid is being rebuilt; this is the current league home.
+ bragantino:entry(10000,'Estádio Cícero de Souza Marques','https://braganca.sp.gov.br/noticias/prefeitura-entrega-habite-se-do-estadio-cicero-de-souza-marques-ao-red-bull-bragantino'),
+ chapecoense:entry(19351,'Arena Condá','https://chapecoense.com/nossa-historia/'),
+ coritiba:entry(39271,'Couto Pereira',parana),
+ mirassol:entry(15000,'Estádio José Maria de Campos Maia','https://conteudo.fpf.org.br/laudosestadios/Laudo%20Sanitaria-Mirassol-Est.Mun.Jos%C3%A9%20Maria%20de%20Campos%20Maia-16-11-23.pdf#page=5'),
+ remo:entry(13792,'Baenão','https://clubedoremo.com.br/patrimonio'),
+ // Santos reported 16,590 after closing 437 places for a specific fixture.
+ santos:entry(17027,'Vila Belmiro','https://www.santosfc.com.br/nota-oficial-100/'),
+ novorizontino:entry(12888,'Estádio Jorge Ismael de Biasi','https://www.gremionovorizontino.com.br/wp-content/uploads/2026/04/PRESSKIT-PAULISTA-13_14_compressed.pdf#page=3'),
+ juventude:entry(18413,'Alfredo Jaconi','https://www.juventude.com.br/pagina/estrutura-fisica'),
+ 'vila-nova':entry(11788,'Onésio Brasileiro Alvarenga','https://www.vilanovafc.com.br/estrutura'),
+ fortaleza:castelao,
+ criciuma:entry(19225,'Heriberto Hülse','https://www.criciuma.com.br/estrutura/heriberto-hulse'),
+ 'atletico-go':entry(12089,'Antônio Accioly','https://www.atleticogoianiense.com.br/transparencia/transparencia-2020/estrutura.html'),
+ crb:entry(15000,'Rei Pelé','https://selaj.al.gov.br/servicos/estadio-rei-pele'),
+ goias:entry(14525,'Estádio Hailé Pinheiro','https://fgf.esp.br/assets/uploads/estadios/laudos/176798322467.pdf#page=7'),
+ sport:entry(27325,'Ilha do Retiro','https://sportrecife.com.br/portal-transparencia/capacidade-ilha/'),
+ 'operario-pr':entry(10842,'Germano Krüger','https://federacaopr.sfo3.digitaloceanspaces.com/wp-content/uploads/2026/01/05141310/Laudo-Tecnico-de-Seguranca-Germano-Kruger-2026.pdf#page=7'),
+ 'sao-bernardo':entry(12578,'Estádio Primeiro de Maio','https://www.saobernardofc.com/estadio.php'),
+ 'botafogo-sp':entry(28946,'Estádio Santa Cruz / Arena NicNet','https://www.ribeiraopreto.sp.gov.br/portal/pdf/cultura112202112.pdf#page=32'),
+ 'athletic-club':entry(6144,'Estádio Joaquim Portugal / Arena Sicredi','https://esumula.fmf.com.br/Estadios/Foto_Laudo_150.pdf#page=42'),
+ cuiaba:entry(40000,'Arena Pantanal','https://www.cuiaba.mt.gov.br/noticias/prefeitura-dara-suporte-logistico-em-show-internacional-na-arena-pantanal'),
+ nautico:entry(19800,'Aflitos','https://fpf-pe.com.br/assets/uploads/159605500334.pdf#page=3'),
+ ceara:castelao,
+ avai:entry(17800,'Ressacada','https://avai.com.br/clube/ressacada/'),
+ londrina:entry(20000,'Estádio do Café',parana),
+ 'america-mg':entry(22800,'Independência','https://cmbh.mg.gov.br/comunica%C3%A7%C3%A3o/not%C3%ADcias/2022/02/comiss%C3%A3o-conheceu-a%C3%A7%C3%B5es-do-independ%C3%AAncia-contra-importuna%C3%A7%C3%A3o-sexual'),
+ 'ponte-preta':entry(19221,'Moisés Lucarelli','https://conteudo.fpf.org.br/laudosestadios/Laudo%20Seguran%C3%A7a-Campinas-Est.Mois%C3%A9s%20Lucarelli-%2013-10-22.pdf#page=40'),
+});
+
+return {stadiumCapacitiesAB};
+})();
+const module_stadium_capacities_c = (()=>{
+// 2026 venue model. Prefer documented seats/football capacity, not one-match attendance.
+// Sources: clubs, facility operators, governments, or sports federation technical records.
+const stadiumCapacitiesC={
+ 'botafogo-pb':{capacity:20000,stadium:'Almeidão',source:'https://auniao.pb.gov.br/servicos/copy_of_jornal-a-uniao/2024/janeiro/jornal-em-pdf-20-01-24-cdepc.pdf#page=3'},
+ brusque:{capacity:5000,stadium:'Augusto Bauer',source:'https://brusquefutebolclube.com.br/o-clube/'},
+ ferroviaria:{capacity:25000,stadium:'Fonte Luminosa',source:'https://ferroviariasaf.com/fonte-luminosa/'},
+ maringa:{capacity:18676,stadium:'Willie Davids',source:'https://maringafc.com.br/noticia/maringa-fc-espera-casa-cheia-no-willie-davids-para-jogo-decisivo-pelo-acesso-a-serie-b/'},
+ floresta:{capacity:20166,stadium:'Presidente Vargas',source:'https://www.fortaleza.ce.gov.br/noticias/estadio-presidente-vargas-registra-120-jogos-oficiais-em-2025-e-recebe-mais-de-250-mil-torcedores'},
+ 'inter-de-limeira':{capacity:18000,stadium:'Limeirão',source:'https://interdelimeira.com/estadio/'},
+ paysandu:{capacity:16700,stadium:'Curuzu',source:'https://www.paysandu.com.br/noticias/8312/media-de-publico-do-paysandu-no-ano-e-equivalente-a-capacidade-maxima-da-curuzu'},
+ // Match venue used in the 2026 Série C, while Arruda was subject to spectator restrictions.
+ 'santa-cruz-pe':{capacity:46105,stadium:'Arena de Pernambuco',source:'https://www.lai.pe.gov.br/secopa/perguntas-frequentes/'},
+ 'ypiranga-rs':{capacity:22000,stadium:'Colosso da Lagoa',source:'https://www.yfc.com.br/estadio/'},
+ guarani:{capacity:20580,stadium:'Brinco de Ouro',source:'https://guaranifc.com.br/futebol-profissional/guarani-amplia-capacidade-do-brinco-de-ouro-e-realoca-entrada-para-dois-setores-entenda/'},
+ figueirense:{capacity:19584,stadium:'Orlando Scarpelli',source:'https://figueirense.com.br/internacional-realizara-jogo-contra-o-corinthians-no-scarpelli/'},
+ maranhao:{capacity:40179,stadium:'Castelão de São Luís',source:'https://maranhaoatleticoclubebr.com.br/torcedor'},
+ // CBF assigned Carlos Zamith for multiple 2026 home fixtures, not a generic municipal stadium.
+ amazonas:{capacity:5000,stadium:'Carlos Zamith',source:'https://fafamazonas.com.br/site/noticia/estadio-carlos-zamith-recebe-alambrados./'},
+ caxias:{capacity:18192,stadium:'Centenário',source:'https://sercaxias.com.br/o-clube/o-centenario/'},
+ ituano:{capacity:17399,stadium:'Novelli Júnior',source:'https://conteudo.fpf.org.br/laudosestadios/Laudo%20Engenharia-Itu%20-Est.Mun.Dr.Novelli%20Jr.-28-06-23.pdf#page=12'},
+ 'volta-redonda':{capacity:20000,stadium:'Raulino de Oliveira',source:'https://www2.voltaredonda.rj.gov.br/estadiodacidadania/estrutura/acesso-torcedores'},
+ 'barra-sc':{capacity:5500,stadium:'Arena Barra FC',source:'https://fcf.com.br/barra-fc-comemora-13-anos-de-historia/'},
+ anapolis:{capacity:10000,stadium:'Jonas Duarte',source:'https://www.fgf.esp.br/assets/uploads/estadios/laudos/176979535917.pdf#page=3'},
+ itabaiana:{capacity:10000,stadium:'Etelvino Mendonça',source:'https://www.se.gov.br/agencia/noticias/esporte-lazer/governo_do_estado_viabiliza_liberacao_do_etelvino_mendonca_para_treinos_da_associacao_olimpica_de_itabaiana'},
+ confianca:{capacity:15575,stadium:'Arena Batistão',source:'https://pge.se.gov.br/governador-entrega-oficialmente-nova-arena-batistao/'}
+};
+
+return {stadiumCapacitiesC};
+})();
+const module_stadium_capacities_d = (()=>{
+// Venue assignment: recurring home venue in CBF's 2026 Série D regular-season fixtures.
+// https://stcbfsiteprdimgbrs.blob.core.windows.net/img-site/cdn/Tabela_Detalhada_Brasileiro_Serie_D_2026_15_06_d6104d4aaf.pdf
+// Lotação is not match attendance or the number of tickets put on sale.
+// CNEF fallback is explicitly historical and uses its operating-capacity column.
+const cnef = (stadium, capacity, page) => ({
+  stadium, capacity, sourceYear: 2016,
+  source: `https://www.gremiopedia.com/images/f/f1/CNEF_Cadastro_Nacional_Estadios_Futebol.pdf#page=${page}`
+})
+const source = (stadium, capacity, sourceYear, url) => ({ stadium, capacity, sourceYear, source: url })
+const amazonia = cnef('Arena da Amazônia', 44000, 44)
+const floresta = source('Arena da Floresta', 13784, 2025, 'https://ge.globo.com/pi/futebol/brasileirao-serie-d/noticia/2025/08/03/pintura-nova-presenca-da-selecao-e-reforma-conheca-arena-da-floresta-casa-do-independencia-na-serie-d.ghtml') // Governo do Acre, pós-reforma, citado pelo ge
+const canarinho = source('Canarinho', 5000, 2025, 'https://ge.globo.com/rr/futebol/copa-do-brasil/noticia/2025/02/14/sao-raimundo-rr-recusa-mais-de-meio-milhao-de-reais-para-encarar-gremio-em-santa-catarina.ghtml') // aproximadamente; não confundir com capacidade de projeto
+const augusto = cnef('Augusto Antunes', 8000, 43)
+const nhozinho = cnef('Nhozinho Santos', 11429, 56)
+const lindolfo = cnef('Lindolfo Monteiro', 5144, 71)
+const pv = cnef('Presidente Vargas', 20262, 49)
+const frasqueirao = cnef('Frasqueirão', 14740, 76)
+const amigao = cnef('Amigão', 19000, 64)
+
+const stadiumCapacitiesD = {
+  'nacional-am': amazonia,
+  manaus: source('Carlos Zamith', 6500, null, 'https://eusoumanausfc.com.br/estadio/'),
+  manauara: cnef('Ismael Benigno (Colina)', 10451, 44),
+  'monte-roraima': canarinho,
+  'sao-raimundo-rr': canarinho,
+  'gas-rr': canarinho,
+  'independencia-ac': floresta,
+  galvez: cnef('Florestão', 8000, 40),
+  humaita: floresta,
+  'porto-velho': source('Aluizão', 2700, 2023, 'https://ffer.com.br/Publicacao.aspx?id=156113'),
+  guapore: source('Cassolão', 4300, 2023, 'https://ffer.com.br/Publicacao.aspx?id=156113'),
+  araguaina: cnef('Mirandão', 9000, 96),
+  gama: cnef('Bezerrão', 20310, 51),
+  brasiliense: cnef('Boca do Jacaré', 27000, 51),
+  luverdense: cnef('Passo das Emas', 10000, 57),
+  'primavera-mt': cnef('Cerradão', 4000, 57),
+  inhumas: cnef('Zico Brandão', 2800, 55),
+  aparecidense: cnef('Aníbal Batista de Toledo', 4800, 54),
+  'capital-df': source('Juscelino Kubitschek (JK)', 6000, 2026, 'https://www.ffdf.com.br/assets/uploads/planosdeacoes/177066602693.pdf#page=1'),
+  ceilandia: cnef('Abadião', 3000, 51),
+  mixto: cnef('Presidente Dutra', 4500, 57),
+  'operario-mt': source('Dito Souza', 2600, null, 'https://candangol.com.br/estadios/dito-souza'),
+  'uniao-rondonopolis': cnef('Luthero Lopes', 18000, 57),
+  goiatuba: cnef('Divino Garcia Rosa', 6000, 54),
+  trem: augusto,
+  oratorio: augusto,
+  'tuna-luso': source('Estrelão', 1000, null, 'https://www.fpfpara.com.br/estadio/79'),
+  'aguia-de-maraba': cnef('Zinho Oliveira', 5000, 63),
+  tocantinopolis: cnef('João Ribeiro', 10000, 96),
+  imperatriz: cnef('Frei Epifânio', 10000, 56),
+  'sampaio-correa': cnef('Castelão', 40149, 56),
+  'moto-club': nhozinho,
+  iape: nhozinho,
+  maracana: source('Almir Dutra', 2500, null, 'https://www.futebolcearense.com.br/2011/estadio.asp?id=69'),
+  iguatu: source('Morenão', 4015, null, 'https://futebolcearense.com.br/2011/estadio.asp?id=67'),
+  parnahyba: source('Pedro Alelaf', 3980, 2023, 'https://ge.globo.com/pi/futebol/copa-do-brasil/noticia/2023/02/25/federacao-libera-3300-ingressos-para-jogo-do-parnahyba-na-copa-do-brasil.ghtml'), // Vice-presidente da FFP, citado pelo ge; não é a cota de 3.300 ingressos
+  ferroviario: pv,
+  tirol: pv,
+  'atletico-ce': pv,
+  altos: lindolfo,
+  piaui: source('Albertão', 50027, 2025, 'https://suparc.sead.pi.gov.br/wp-content/uploads/2025/03/PPPALB___Caderno_TECOP_1B_vf.pdf#page=14'),
+  'fluminense-pi': lindolfo,
+  abc: frasqueirao,
+  'america-rn': cnef('Arena das Dunas', 32050, 76),
+  laguna: frasqueirao,
+  sousa: cnef('Marizão', 5400, 64),
+  maguary: cnef('Arthur Tavares de Melo', 4000, 68),
+  'central-pe': cnef('Lacerdão', 19478, 69),
+  retro: source('Arena de Pernambuco', 45500, 2026, 'https://www.cbf.com.br/selecao-brasileira/noticias/selecao-feminina-principal/a/selecao-feminina-encara-argentina-nesta-terca-na-arena-de-pernambuco'),
+  decisao: source('José Dionísio do Carmo (Sesc Goiana)', 6100, 2026, 'https://ge.globo.com/pe/caruaru-regiao/noticia/2026/01/12/jogo-do-nautico-sera-em-estadio-que-nunca-recebeu-partidas-do-estadual.ghtml'),
+  'serra-branca': amigao,
+  treze: amigao,
+  lagarto: cnef('Barretão', 6000, 95),
+  sergipe: cnef('Arena Batistão', 15586, 95),
+  asa: cnef('Coaracy da Mata Fonseca', 15000, 41),
+  csa: source('Rei Pelé', 15000, null, 'https://selaj.al.gov.br/servicos/estadio-rei-pele'),
+  cse: cnef('Juca Sampaio', 4500, 41),
+  jacuipense: source('Arena Cajueiro', 4000, null, 'https://www.feiradesantana.ba.gov.br/servico.asp?id=58&link=conhecafeira%2Fesportes%2F9.asp&s=a'),
+  'atletico-de-alagoinhas': cnef('Carneirão', 8000, 45),
+  juazeirense: cnef('Adauto Moraes', 5018, 45),
+  uberlandia: source('Parque do Sabiá', 39579, 2026, 'https://www.fmf.com.br/DetalheEstadio.aspx?e=D282089B5978AFA0F3F65B8861E96C8C'),
+  betim: source('Arena Urbsan', 4815, 2026, 'https://fmf.com.br/DetalheEstadio.aspx?e=2767A55F8C0B261C7BD66B4C4B2C8B6B'),
+  crac: cnef('Genervino da Fonseca', 7500, 54),
+  abecat: source('Luiz Benedito', 1829, 2026, 'https://fgf.esp.br/assets/uploads/estadios/laudos/176788090222.pdf#page=3'),
+  'operario-ms': cnef('Jacques da Luz', 4500, 58),
+  ivinhema: cnef('Saraivão', 5000, 59),
+  'porto-ba': source('Agnaldo Bento', 3000, 2026, 'https://ge.globo.com/es/futebol/copa-do-brasil/noticia/2026/02/17/copa-do-brasil-2026-comeca-nesta-terca-veja-curiosidades-e-destaques-dos-28-clubes-da-primeira-fase.ghtml'),
+  'rio-branco-es': cnef('Kleber Andrade', 18000, 52),
+  'vitoria-es': cnef('Salvador Costa', 3000, 53),
+  'real-noroeste': source('José Olímpio da Rocha', 5800, null, 'https://realnoroeste.com/estadio/'),
+  tombense: source('Antônio Guimarães de Almeida', 6555, 2026, 'https://www.fmf.com.br/DetalheEstadio.aspx?e=5AB6765F97C09BB67AD240EBDA247869'),
+  'democrata-gv': source('Mamudão', 8640, 2026, 'https://www.fmf.com.br/DetalheEstadio.aspx?e=66BD05AD2EE0C9FCD2336C2E8A2D1A61'),
+  madureira: cnef('Conselheiro Galvão', 1709, 72),
+  'portuguesa-rj': cnef('Luso-Brasileiro', 2000, 74),
+  'america-rj': cnef('Giulite Coutinho', 13544, 73),
+  'portuguesa-sp': cnef('Canindé', 21004, 91),
+  'agua-santa': source('Arena Inamar', 10000, 2025, 'https://conteudo.fpf.org.br/laudosestadios/Laudo%20Engenharia%20-Diadema-Est.Mun.Jos%C3%A9%20B.P.Fernandes-10-10-25.pdf#page=10'),
+  'pouso-alegre': source('Manduzão', 10560, 2026, 'https://esumula.fmf.com.br/Estadios/Foto_Laudo_146.pdf#page=1'),
+  'nova-iguacu': cnef('Jânio Moraes', 1810, 74),
+  'sampaio-correa-rj': cnef('Lourival Gomes', 1800, 74),
+  marica: source('João Saldanha', 1850, 2024, 'https://www.marica.rj.gov.br/noticia/marica-esporte-competicoes-enfrenta-o-araruama-neste-domingo-15-09/'),
+  'xv-de-piracicaba': cnef('Barão da Serra Negra', 18000, 87),
+  'velo-clube': cnef('Benitão', 8136, 87),
+  noroeste: cnef('Alfredo de Castilho', 16300, 86),
+  cianorte: cnef('Albino Turbay', 2254, 65),
+  'fc-cascavel': cnef('Olímpico Regional', 9999, 65),
+  'santa-catarina': source('Alfredo João Krieck', 4000, 2026, 'https://ge.globo.com/sc/futebol/copa-do-brasil/noticia/2026/02/22/santa-catarina-x-cuiaba-cbf-altera-horario-do-jogo-pela-copa-do-brasil.ghtml'),
+  joinville: source('Arena Joinville', 15900, 2025, 'https://www.joinville.sc.gov.br/wp-content/uploads/2026/05/Joinville-Cidade-em-Dados-2025-Desenvolvimento-Social.pdf#page=103'),
+  'guarany-de-bage': cnef('Estrela D’Alva', 3000, 77),
+  'sao-luiz': cnef('19 de Outubro', 5217, 77),
+  blumenau: cnef('Complexo Esportivo do SESI', 3624, 84),
+  'sao-joseense': cnef('Vila Capanema', 17140, 66),
+  'marcilio-dias': cnef('Hercílio Luz', 6010, 84),
+  azuriz: cnef('Os Pioneiros', 2100, 67),
+  'sao-jose-rs': cnef('Francisco Novelletto Neto (Passo d’Areia)', 10646, 80),
+  'brasil-de-pelotas': source('Bento Freitas', 9550, 2025, 'https://www.fgf.com.br/Layout/plano_acao/40115Plano%20de%20acao%20Brasil%20x%20Sao%20Jose%20%281%29.pdf#page=1')
+}
+
+return {stadiumCapacitiesD};
+})();
+const module_stadium_capacities = (()=>{
+const {stadiumCapacitiesAB} = module_stadium_capacities_ab;
+const {stadiumCapacitiesC} = module_stadium_capacities_c;
+const {stadiumCapacitiesD} = module_stadium_capacities_d;
+// Capacity for football, not the record crowd or a one-off authorization.
+const stadiumCapacities={
+ ...stadiumCapacitiesAB, ...stadiumCapacitiesC, ...stadiumCapacitiesD,
+ gremio:{stadium:'Arena do Grêmio',capacity:57387,source:'https://gremio.net/conteudo/index/18'},
+};
+
+return {stadiumCapacities};
+})();
 const module_european_real = (()=>{
 // FC 26 reference snapshot (2025/26; July 2026 update). Attributes here are
 // game reference estimates, with age on approximately Jan 2026 where available.
@@ -720,6 +939,7 @@ Azuriz|AZU|PR|Pato Branco|azul|52|Os Pioneiros`;
 return {ENTRY_2026,GROUPS_D_2026,NEW_CLUB_ROWS};
 })();
 const module_data = (()=>{
+const {stadiumCapacities} = module_stadium_capacities;
 const {EURO_CLUBS} = module_europe;
 const {ENTRY_2026,GROUPS_D_2026,NEW_CLUB_ROWS} = module_clubs2026;
 // Base de abertura de 2024. Numeração A1–A8 corresponde aos grupos da Série D.
@@ -896,7 +1116,9 @@ function entries(ids,division,group=null) {
   return ids.split(' ').map(id=>{
     const club=clubIndex.get(id);
     if(!club)throw Error('Cadastro de clube ausente: '+id);
-    return {...club,division,group,marketRating:club.rating-({A:9,B:8,C:7,D:6}[division]??0)};
+    const venue=Object.hasOwn(stadiumCapacities,id)?stadiumCapacities[id]:null;
+    return {...club,division,group,marketRating:club.rating-({A:9,B:8,C:7,D:6}[division]??0),
+      ...(venue?{capacity:venue.capacity,marketCapacity:club.capacity,stadium:venue.stadium,stadiumCapacitySource:venue.source,stadiumSourceYear:venue.sourceYear,fictionalStadium:false}:{})};
   });
 }
 const CLUBS_2026 = [
@@ -968,7 +1190,10 @@ const baseCapacity=id=>Math.round(clamp(finite(CLUB_BY_ID.get(id)?.capacity,4000
 function stadiumCapacity(game,id=game?.clubId,club){
  const base=club?.id===id?Math.round(clamp(finite(club.capacity,baseCapacity(id)),1,MAX_STADIUM_CAPACITY)):baseCapacity(id);
  const asset=game?.stadiumExpansion?.clubId===id?game.stadiumExpansion:game?.worldClubs?.[id]?.coachOffice?.stadiumExpansion;
- return Math.round(clamp(finite(asset?.capacity,base),base,MAX_STADIUM_CAPACITY));
+ if(!Number.isFinite(asset?.capacity))return base;
+ const oldBase=finite(asset.baseCapacity,finite(CLUB_BY_ID.get(id)?.marketCapacity,base));
+ const purchased=Number.isFinite(asset.addedSeats)?asset.addedSeats:Math.max(0,asset.capacity-oldBase);
+ return Math.round(clamp(base+Math.max(0,purchased),base,MAX_STADIUM_CAPACITY));
 }
 // Anchor the price to a typical season's extra gate receipts, less additional
 // monthly upkeep. Use a fixed local reference, not this save's current form,
@@ -977,7 +1202,13 @@ function stadiumCapacity(game,id=game?.clubId,club){
 const referenceHomeGames={A:19,B:19,C:10,D:5};
 const constructionMarkets=new Map();
 const legacyConstructionCost=c=>120*c+3900*MAX_STADIUM_CAPACITY/2.5*(c/MAX_STADIUM_CAPACITY)**2.5;
-const workCurve=(capacity,base)=>.72*capacity+.14*capacity*capacity/base;
+function workCurve(capacity,base){
+ const added=capacity-base;
+ if(added<=0)return added;
+ const smooth=Math.max(12_000,base*.55);
+ // Marginal cost rises smoothly, with a 30% ceiling above the first phase.
+ return added+.30*(added+smooth*Math.expm1(-added/smooth));
+}
 function constructionMarket(clubId){
  if(constructionMarkets.has(clubId))return constructionMarkets.get(clubId);
  const c=CLUB_BY_ID.get(clubId);
@@ -990,11 +1221,11 @@ function constructionMarket(clubId){
  const mildForm=[[2,0],[1,1],[0,1],[1,1],[2,0]];
  const reference={clubId,year:2026,divisionById:{[clubId]:tier},
   schedule:tier==='A'||tier==='B'?mildForm.map(([hg,ag],i)=>({home:clubId,away:'referencia-'+i,hg,ag,round:i+1})):[]};
- const expanded={...reference,stadiumExpansion:{clubId,capacity:base+added}};
+ const expanded={...reference,stadiumExpansion:{clubId,capacity:base+added,baseCapacity:base,addedSeats:added}};
  const normal=stadiumPreview(reference,fixture,c,opponent),larger=stadiumPreview(expanded,fixture,c,opponent);
  const yearlyGain=(larger.estimatedNet-normal.estimatedNet)*referenceHomeGames[tier]-expansionMaintenance(reference,base+added)*12;
  const oldCost=legacyConstructionCost(base+added)-legacyConstructionCost(base);
- const targetPrice=clamp(yearlyGain*1.5,added*7,oldCost*.85);
+ const targetPrice=clamp(yearlyGain*1.45,added*7,oldCost*.85);
  const unit=targetPrice/(workCurve(base+added,base)-workCurve(base,base));
  const market={base,unit};constructionMarkets.set(clubId,market);
  return market;
@@ -1002,7 +1233,7 @@ function constructionMarket(clubId){
 function expansionCost(from,to,clubId){
  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||to<=from||to>MAX_STADIUM_CAPACITY)throw Error('Capacidade inválida.');
  const market=constructionMarket(clubId);
- const cost=market?c=>market.unit*workCurve(c,market.base):c=>25*c+4_700_000*(c/MAX_STADIUM_CAPACITY)**2.5;
+ const cost=market?c=>market.unit*workCurve(c,market.base):c=>250*workCurve(c,0);
  return Math.round(cost(to))-Math.round(cost(from));
 }
 function expansionMaintenance(game,capacity=stadiumCapacity(game)){
@@ -1014,7 +1245,8 @@ function stadiumExpansionView(g){
  const capacity=stadiumCapacity(g),base=baseCapacity(g.clubId),remaining=MAX_STADIUM_CAPACITY-capacity;
  const steps=[...(capacity<5000?[250]:[]),500,1000,2500,5000,10000].filter(n=>n<=remaining);
  if(remaining>0&&remaining<10000&&!steps.includes(remaining))steps.push(remaining);
- return {capacity,base,max:MAX_STADIUM_CAPACITY,invested:g.stadiumExpansion?.clubId===g.clubId?g.stadiumExpansion.invested??0:0,maintenance:expansionMaintenance(g),offers:steps.map(seats=>({seats,capacity:capacity+seats,cost:expansionCost(capacity,capacity+seats,g.clubId),maintenance:expansionMaintenance(g,capacity+seats)-expansionMaintenance(g)}))};
+ const {stadium:name,stadiumCapacitySource:source,stadiumSourceYear:sourceYear}=CLUB_BY_ID.get(g.clubId)??{};
+ return {capacity,base,name,source,sourceYear,max:MAX_STADIUM_CAPACITY,invested:g.stadiumExpansion?.clubId===g.clubId?g.stadiumExpansion.invested??0:0,maintenance:expansionMaintenance(g),offers:steps.map(seats=>({seats,capacity:capacity+seats,cost:expansionCost(capacity,capacity+seats,g.clubId),maintenance:expansionMaintenance(g,capacity+seats)-expansionMaintenance(g)}))};
 }
 function expandStadium(g,body){
  if(g.startYear!==2026)throw Error('Ampliação disponível nas carreiras de 2026.');
@@ -1023,7 +1255,7 @@ function expandStadium(g,body){
  if(!offer)throw Error('Selecione uma ampliação disponível.');
  if(g.balance<offer.cost)throw Error('Caixa insuficiente para ampliar o estádio.');
  g.balance-=offer.cost;
- g.stadiumExpansion={clubId:g.clubId,capacity:offer.capacity,invested:view.invested+offer.cost};
+ g.stadiumExpansion={clubId:g.clubId,capacity:offer.capacity,baseCapacity:view.base,addedSeats:offer.capacity-view.base,invested:view.invested+offer.cost};
  // A previously chosen price is retained when still within the new range.
  return offer;
 }
@@ -1045,9 +1277,9 @@ function rivalry(home,other){
   if(home.state&&home.state===other.state)return 'state';
   return null;
 }
-function ledger(attendance,ticket,config,capacity){
+function ledger(attendance,ticket,openingCost,unitCost){
   const gross=attendance*ticket;
-  const cost=Math.round(config.opening+capacity*config.maintenance+attendance*config.operation);
+  const cost=Math.round(openingCost+attendance*unitCost);
   return {gross,cost,net:gross-cost};
 }
 function crowdSupport(attendance,capacity,promotion){
@@ -1083,8 +1315,13 @@ function stadiumPreview(game,fixture,club,rival){
   // demand that can offset some ticket loss; near capacity it cannot.
   // The fan base grows slower than the number of seats. A large expansion
   // in a small market is not automatically filled.
-  const baseFill=clamp(demand*(base/capacity)**.23,.065,.94);
-  let fill=promotion?clamp(baseFill*1.16+.085,.10,.985):baseFill;
+  // Stadium size sets the physical limit, not the number of fans. Keep
+  // the same underlying market when factual capacity is corrected.
+  const marketSize=finite(home.marketCapacity,base);
+  const localShare=Math.min(1,marketSize/base);
+  const demandScale=localShare**({A:.50,B:.50,C:.75,D:1}[division]??.75);
+  const baseFill=clamp(demand*(base/capacity)**.23,.065,.94)*demandScale;
+  let fill=promotion?clamp(baseFill*1.16+.085*demandScale,.10*demandScale,.985):baseFill;
   const regularTicket=Math.max(6,Math.round(conf.ticket*(1+clamp((homeRating-conf.anchor)*.011,-.19,.19))*(1+clamp(.18*Math.log(capacity/base),0,.26))));
   const minTicket=Math.max(4,Math.ceil(regularTicket*.5)),maxTicket=Math.floor(regularTicket*2.5);
   const policy=game?.ticketPriceChoice;
@@ -1095,29 +1332,31 @@ function stadiumPreview(game,fixture,club,rival){
   const elasticity=1.65/willingness,ratio=ticketPrice/regularTicket;
   const hot=clamp((h.form-1.3)/.70,0,1),campaign=clamp((h.campaign-1.3)/1.15,0,1);
   const tolerance=clamp(.025+.25*hot+.045*campaign+rivalBoost*.40+stakes,.0,.46);
-  if(custom){const excess=Math.max(0,ratio-1-tolerance);const discount=Math.max(0,1-ratio);fill=clamp(baseFill*Math.exp(-elasticity*excess-1.15*excess*excess)+discount*(.34+.25*baseFill),.025,.985);}
+  if(custom){const excess=Math.max(0,ratio-1-tolerance);const discount=Math.max(0,1-ratio);fill=clamp(baseFill*Math.exp(-elasticity*excess-1.15*excess*excess)+discount*(.34*demandScale+.25*baseFill),.025*demandScale,.985);}
 
-  const expectedAttendance=Math.round(capacity*fill);
-  const estimate=ledger(expectedAttendance,ticketPrice,conf,capacity);
+  const expectedAttendance=Math.round(capacity*fill),supportCapacity=Math.max(1,Math.round(capacity*demandScale));
+  // Additional seats already carry monthly upkeep. Do not charge a
+  // second fixed per-match fee for those same seats.
+  const openingCost=conf.opening+Math.round(base*demandScale)*conf.maintenance;
+  const estimate=ledger(expectedAttendance,ticketPrice,openingCost,conf.operation);
   return {
-    atHome,promotion,promo:promotion,custom:Boolean(custom),minTicket,maxTicket,demand,elasticity,openingCost:conf.opening+capacity*conf.maintenance,unitCost:conf.operation,capacity,rivalry:rivalKind,tolerance,ticketPrice,regularTicket,expectedAttendance,
+    atHome,promotion,promo:promotion,custom:Boolean(custom),minTicket,maxTicket,demand,elasticity,openingCost,unitCost:conf.operation,capacity,supportCapacity,rivalry:rivalKind,tolerance,ticketPrice,regularTicket,expectedAttendance,
     estimatedGross:atHome?estimate.gross:0,estimatedCost:atHome?estimate.cost:0,estimatedNet:atHome?estimate.net:0,
-    supportBonus:crowdSupport(expectedAttendance,capacity,promotion),
+    supportBonus:crowdSupport(expectedAttendance,supportCapacity,promotion),
     campaign:h.campaign,recentForm:h.form,division,predictedFill:fill
   };
 }
 function stadiumSettlement(game,fixture,club,rival,finalStats){
   const preview=stadiumPreview(game,fixture,club,rival);
   if(!preview.capacity)return {attendance:0,gross:0,cost:0,net:0,promotion:false,motivation:0,ticketPrice:0,capacity:0};
-  const config=DIVISION[preview.division]??DIVISION.C;
   // The same draw applies to both price choices and stays stable on reload/resume.
   const key=[game?.year??0,fixture.round,fixture.home,fixture.away].join(':');
   const wobble=((hash('portoes:'+key)%2001)/1000-1)*.10;
   const seeded=Math.round(preview.expectedAttendance*(1+wobble));
   const attendance=clamp(Math.round(finite(finalStats?.attendance,seeded)),0,preview.capacity);
-  const effective=crowdSupport(attendance,preview.capacity,preview.promotion);
-  const totals=preview.atHome?ledger(attendance,preview.ticketPrice,config,preview.capacity):{gross:0,cost:0,net:0};
-  return {attendance,...totals,promotion:preview.promotion,motivation:effective,supportBonus:effective,ticketPrice:preview.ticketPrice,capacity:preview.capacity};
+  const effective=crowdSupport(attendance,preview.supportCapacity??preview.capacity,preview.promotion);
+  const totals=preview.atHome?ledger(attendance,preview.ticketPrice,preview.openingCost,preview.unitCost):{gross:0,cost:0,net:0};
+  return {attendance,...totals,promotion:preview.promotion,motivation:effective,supportBonus:effective,ticketPrice:preview.ticketPrice,capacity:preview.capacity,supportCapacity:preview.supportCapacity};
 }
 
 function setTicketPolicy(g,match,body){
@@ -1139,7 +1378,7 @@ const bands={A:[205000,22,.0052],B:[48000,5.8,.0027],C:[17000,2.6,.0015],D:[4200
 function monthlyOperatingCost(g){
  if(g.startYear!==2026||!g.payments)return 0;
  const c=clubs.get(g.clubId),d=g.divisionById?.[g.clubId]??c?.division??'D';
- const quote=t=>{const [base,capacityRate,scale]=bands[t]??bands.D;const size=t==='A'?Math.max(.40,Math.min(1.15,.40+((c?.rating??65)-65)*.035)):1;return size*(base+Math.max(0,c?.capacity??2000)*capacityRate+Math.max(0,c?.finance??0)*scale);};
+ const quote=t=>{const [base,capacityRate,scale]=bands[t]??bands.D;const size=t==='A'?Math.max(.40,Math.min(1.15,.40+((c?.rating??65)-65)*.035)):1;return size*(base+Math.max(0,c?.marketCapacity??c?.capacity??2000)*capacityRate+Math.max(0,c?.finance??0)*scale);};
  // Facilities and administrative structure cannot be entirely downsized upon relegation.
  const current=quote(d),original=quote(c?.division??d);
  return Math.round(Math.max(current,current*.75+original*.25)/50)*50+expansionMaintenance(g);
@@ -1206,7 +1445,7 @@ const commercialMarkets={
 function commercialMarket(g){
  const {capacity,finance,sponsor,broadcast}=commercialMarkets[div(g)]??commercialMarkets.D;
  const c=clubs.get(g.clubId);
- const crowd=clamp((c?.capacity??capacity)/capacity,.16,2.8);
+ const crowd=clamp((c?.marketCapacity??c?.capacity??capacity)/capacity,.16,2.8);
  const budget=clamp((c?.finance??finance)/finance,.12,3.4);
  const support=clamp(crowd**.30*budget**.32,.30,1.95);
  return {sponsor:Math.round(sponsor*support),broadcast:Math.round(broadcast*(.56+.44*support))};
@@ -5364,7 +5603,7 @@ function tacticalMoment(style,posture,shape,margin,minute,crowd=0){
  };
 }
 function crowdLevel(gate){
- const attendance=Number(gate?.attendance),capacity=Number(gate?.capacity);
+ const attendance=Number(gate?.attendance),capacity=Number(gate?.supportCapacity??gate?.capacity);
  return capacity>0&&Number.isFinite(attendance)?clamp((attendance/capacity-.30)/.70+(gate.promotion?.08:0),0,1):0;
 }
 
@@ -7067,7 +7306,7 @@ function snapshot(game,revision,compact=false) {
   const assigned=new Map(game.lineupAssignments?.map(({id,pos})=>[id,pos]));
   const selected=new Set(game.lineup??[]);
   const shape=tacticalLineup(game.roster.filter(p=>selected.has(p.id)).map(p=>({...p,assignment:assigned.get(p.id)??p.pos})));
-  const tacticPreview=current?{fitness:Math.round(shape.fitness),wrong:shape.wrong,support:stadium?Math.round(crowdLevel({attendance:stadium.expectedAttendance??stadium.attendance,capacity:stadium.capacity,promotion:stadium.promotion})*100):null,
+  const tacticPreview=current?{fitness:Math.round(shape.fitness),wrong:shape.wrong,support:stadium?Math.round(crowdLevel({attendance:stadium.expectedAttendance??stadium.attendance,capacity:stadium.capacity,supportCapacity:stadium.supportCapacity,promotion:stadium.promotion})*100):null,
     styles:Object.fromEntries(tacticalStyles.map(style=>{
       const fit=tacticalFit(style,shape);
       return [style,fit>=.025?1:fit<-.025?-1:0];
@@ -7104,7 +7343,7 @@ function browserSnapshot(game,revision,compact){
  const deskInfo=roundDesk?{round:roundDesk.round,home:roundDesk.home,payment:roundDesk.payment,travel:roundDesk.travel}:null;
  // Keep the same readable structure for the relevant fixtures and for old saves.
  return {startYear,year,round,clubId,balance,formation,followingMatchDate:view.followingMatchDate,nextMatchDate:view.nextMatchDate,nextHomeDate:view.nextHomeDate,...(game.competitionRules?{competitionRules:game.competitionRules}:{}),...(game.lastNationalExit?{lastNationalExit:game.lastNationalExit}:{}),pregameStyle:view.pregameStyle??'balanced',lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
-  payroll:compactPayroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
+  payroll:compactPayroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,base:stadium.base,name:stadium.name,source:stadium.source,sourceYear:stadium.sourceYear,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular,revision,...(view.terminationLog?.length?{terminationLog:view.terminationLog}:{}),academySelection,academyPromoted,contractTalks,coach,vestiario,evolution:{notifications:evolution.notifications,board:evolution.board},
   upcoming:upcoming.filter(own).map(calendarFixture),schedule:schedule.filter(own).map(calendarFixture)};
 }
@@ -8830,7 +9069,8 @@ function stadiumExpansionPanel(){
  const disabled=selected?expansionBlock(selected):"";
  const next=g.stadiumTicket??g.stadiumNext,occupancy=next?.atHome&&next.capacity>0&&Number.isFinite(next.expectedAttendance)?Math.round(100*next.expectedAttendance/next.capacity):null;
  const demand=occupancy==null?'':'<p class="note">Ocupação estimada no próximo jogo em casa: <b>'+occupancy+'%</b>. '+(occupancy<75?'Ainda há lugares livres: aumentar a capacidade não garante retorno.':'A previsão vale só para este jogo, não para a temporada.')+'</p>';
- return '<section class="box pad">'+head('Ampliação do estádio')+demand+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce com o tamanho do estádio. O retorno depende da bilheteria. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
+ const venue=s.name?'<p class="note">'+esc(s.name)+' · '+(s.source&&/^https:\/\//.test(s.source)?'<a href="'+esc(s.source)+'" target="_blank" rel="noopener">lotação de referência'+(s.sourceYear?' ('+esc(s.sourceYear)+')':'')+': '+fmt(s.base)+'</a>':'lotação estimada no jogo: '+fmt(s.base))+'</p>':'';
+ return '<section class="box pad">'+head('Ampliação do estádio')+venue+demand+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce com o tamanho do estádio. O retorno depende da bilheteria. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
 }
 function updateStadiumExpansion(){const form=document.getElementById('stadium-expand-form');if(!form)return;const o=stadiumOffers().find(x=>x.seats===Number(form.elements.seats.value));if(!o)return;const after=g.balance-o.cost;form.querySelector('#stadium-expansion-quote').innerHTML='<div><span>Nova capacidade</span><b>'+fmt(o.capacity)+'</b></div><div><span>Investimento</span><b>'+money(o.cost)+'</b></div><div><span>Custo médio por lugar</span><b>'+money(o.cost/o.seats)+'</b></div><div><span>Manutenção adicional/mês</span><b>'+money(o.maintenance)+'</b></div><div><span>Bilheteria líquida extra por ano para recuperar em 18 meses</span><b>'+money(Math.ceil(o.cost/1.5+12*o.maintenance))+'</b></div><div><span>Caixa após investir</span><b class="'+(after<0?'negative':'')+'">'+money(after)+'</b></div>';const blocked=expansionBlock(o),confirmed=expansionConfirmation===expansionKey(o);const btn=form.querySelector('button[type="submit"]');btn.disabled=!!(busy||blocked);btn.textContent=confirmed?"Confirmar investimento":"Ampliar estádio";form.querySelector("[data-stadium-cancel]").hidden=!confirmed;const reserve=Number(g.bank?.liquidityReserve)||0;const warning=after<reserve&&after>=0?"O caixa ficará abaixo da reserva recomendada em "+money(reserve-after)+".":"";form.querySelector("#stadium-expansion-status").textContent=blocked||(confirmed?"Confirme o investimento à vista de "+money(o.cost)+". A ampliação é permanente. "+warning:warning);}
 function payrollPanel(pay){
