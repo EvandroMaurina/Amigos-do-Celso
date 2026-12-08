@@ -5875,7 +5875,61 @@ function specialMarket(g,action,body){
 
 return {cpuListingPrice,saleAsking,recruitmentNeed,incomingTransferHolds,jointRegistration,roundIncomingOffers,rivalClubs,sportingInterest,deskClubView,searchPositionLabel,deskSearchPlayers,deskView,settlePendingTransfers,terminationQuote,deskAction,loanQuote,freeAgentOffers};
 })();
+const module_tactical_fit = (()=>{
+const {positionMultiplier} = module_positions;
+const {playerProfile} = module_player_profile;
+const clamp=(v,min,max)=>Math.max(min,Math.min(max,v));
+const traits={
+ press:['corredor','recuperador'], transition:['corredor','vertical','cruzador'],
+ possession:['jogo-de-pes','saia-jogando','armador'], block:['bloqueador','recuperador','reflexos']
+};
+const tacticalStyles=Object.freeze(Object.keys(traits));
+
+// Only evaluate the selected XI (or players currently on the pitch). Do not
+// award a scouting click, roster depth, or any bonus for visiting a screen.
+function tacticalLineup(players){
+ const p=players.filter(p=>p.assignment!=='GOL'), fit=p=>positionMultiplier(p,p.assignment??p.pos);
+ const coverage=roles=>p.reduce((n,x)=>n+(roles.includes(x.assignment??x.pos)?fit(x):0),0);
+ const fitness=p.length?p.reduce((n,x)=>n+(Number.isFinite(x.fitness)?x.fitness:85),0)/p.length:72;
+ const wrong=p.filter(x=>fit(x)<.85).length;
+ const speciality=Object.fromEntries(Object.entries(traits).map(([key,ids])=>[key,players.filter(p=>fit(p)>=.85&&ids.includes(playerProfile(p)?.id)).length]));
+ return {fitness,wrong,defense:coverage(['ZAG','LAT']),middle:coverage(['MEI']),attack:coverage(['ATA']),speciality};
+}
+function tacticalFit(style,shape){
+ if(!Object.hasOwn(traits,style))return 0;
+ const {fitness,wrong,defense,middle,attack,speciality}=shape;
+ const trait=Math.min(2,speciality[style]??0)*.012;
+ const fit=style==='press'? (fitness-82)*.003+(middle-3)*.014 :
+   style==='transition'?(attack-1.5)*.027+(fitness-82)*.0009:
+   style==='possession'?(middle-3)*.029:
+   (defense-3.5)*.030;
+ return clamp(fit+trait-wrong*.009,-.10,.075);
+}
+function tacticalMoment(style,posture,shape,margin,minute,crowd=0){
+ const fit=tacticalFit(style,shape);
+ const committing=posture==='attacking'||posture==='allout';
+ const late=minute>=64;
+ const closing=late&&margin>0&&posture==='defensive';
+ const chasing=late&&margin<0&&committing;
+ const tired=clamp((79-shape.fitness)/21,0,1);
+ const support=clamp(crowd,0,1);
+ const supportWhenNeeded=(margin>=0||minute>=48)?support:0;
+ return {
+  volume:clamp(fit*.72+(chasing?.020:0)-(committing?tired*.044:0)+(committing?supportWhenNeeded*.025:0),-.10,.09),
+  protect:clamp(fit*.46+(closing&&shape.defense>=3.5?.026:0)-(committing?tired*.048:0),-.09,.065),
+  control:clamp(fit*.10+(!committing&&closing?.003:0),-.012,.012),
+  sharpness:clamp(fit*.055+(committing?supportWhenNeeded*.0025:0),-.006,.006)
+ };
+}
+function crowdLevel(gate){
+ const attendance=Number(gate?.attendance),capacity=Number(gate?.capacity);
+ return capacity>0&&Number.isFinite(attendance)?clamp((attendance/capacity-.30)/.70+(gate.promotion?.08:0),0,1):0;
+}
+
+return {tacticalStyles,tacticalLineup,tacticalFit,tacticalMoment,crowdLevel};
+})();
 const module_live = (()=>{
+const {tacticalLineup,tacticalMoment,crowdLevel} = module_tactical_fit;
 const {recordCompetitionRound,settleIndividualPrizes} = module_competition_stats;
 const {requirePaymentDecision} = module_payments;
 const {EURO_CLUBS,marketDivision} = module_europe;
@@ -5939,7 +5993,7 @@ function createLive(match,homeGame=null,awayGame=null,year=homeGame?.year??awayG
   for(const key of ['shots','target','xg','corners','fouls','yellow','red'])stats[key]=[0,0];
   return {
     home:match.home,away:match.away,round:match.round,year,minute:0,segment:0,done:false,hg:0,ag:0,
-    teams,stats,gate,events:[],cpuStyleVersion:1,balanceVersion:startYear===2026?1:0,division:match.division,seedAdvantage:!!match.seedAdvantage,firstLeg:firstLeg?[firstLeg.ag,firstLeg.hg]:null,possessionTotal:0
+    teams,stats,gate,events:[],tacticalVersion:1,cpuStyleVersion:1,balanceVersion:startYear===2026?1:0,division:match.division,seedAdvantage:!!match.seedAdvantage,firstLeg:firstLeg?[firstLeg.ag,firstLeg.hg]:null,possessionTotal:0
   };
 }
 function strategicMargin(l){
@@ -6004,16 +6058,19 @@ function strategyOf(l,side,decision,profiles) {
   if(!Object.hasOwn(strategies,chosen))throw Error('Estratégia inválida.');
   const posture=strategies[chosen],style=l.teams[side].style;
   const book=cpuBooks.find(b=>b.id===style);
-  if(!book)return posture;
   const other=l.teams[1-side],opponent=other.human?other.style:cpuProfiles.get(other.clubId)?.id;
   const advantage={press:'possession',transition:'press',possession:'block',block:'transition'}[style]===opponent;
   const disadvantage={press:'transition',transition:'block',possession:'press',block:'possession'}[style]===opponent;
   const tired=clamp((80-profiles[side].stamina)/25,0,1);
   const matchup=advantage?.055:disadvantage?-.055:0;
-  return {attack:posture.attack*(1+(book.attack-1)*.70+matchup-(style==='press'?tired*.08:0)),
+  const base=book?{attack:posture.attack*(1+(book.attack-1)*.70+matchup-(style==='press'?tired*.08:0)),
     exposure:posture.exposure*(1+(book.exposure-1)*.65-matchup),
     fatigue:posture.fatigue*(1+(book.fatigue/1.9-1)*.8),
-    possession:posture.possession+book.possession*.75,transition:book.transition};
+    possession:posture.possession+book.possession*.75,transition:book.transition}:posture;
+  if(l.tacticalVersion!==1)return base;
+  const moment=tacticalMoment(style,chosen,profiles[side].tactical,(side===0?1:-1)*strategicMargin(l),l.minute+1,side===0?crowdLevel(l.gate):0);
+  return {...base,attack:base.attack*(1+moment.volume),exposure:base.exposure*(1-moment.protect),
+    possession:base.possession+moment.control,sharpness:moment.sharpness};
 }
 const active=t=>t.players.filter(p=>p.active);
 const role=p=>p.assignment??p.pos;
@@ -6028,7 +6085,7 @@ function emergencyKeeper(team){
   const next=rankPositionCandidates(active(team),'GOL',{available:()=>true,score:p=>onFieldAbility(p,'GOL')})[0];
   if(next)next.assignment='GOL';
 }
-function sectorProfile(team){
+function sectorProfile(team,withTactics=false){
   const formation=team.formation??'4-4-2';
   const expected=formationRoles(formation);
   const rows={GOL:0,LAT:0,ZAG:0,MEI:0,ATA:0},counts={...rows};
@@ -6049,7 +6106,7 @@ function sectorProfile(team){
   const forward=avg(rows.ATA,counts.ATA);
   const keeper=counts.GOL?rows.GOL:fallback*.57;
   return {
-    formation, missing, stamina:stamina/Math.max(1,number), overall:sum/11-penalty,
+    ...(withTactics?{tactical:tacticalLineup(active(team))}:{}),formation, missing, stamina:stamina/Math.max(1,number), overall:sum/11-penalty,
     defense:.67*defense+.20*keeper+.13*middle+4.1*(back-4)-penalty-2.4*(11-number)+Math.min(2.5,defenseTraits),
     midfield:.72*middle+.14*defense+.14*forward+3.7*(expected.MEI-4)-penalty-2.4*(11-number)+Math.min(2.5,midfieldTraits),
     attack:.70*forward+.22*middle+.08*defense+5.4*(expected.ATA-2)-penalty-2.4*(11-number)
@@ -6154,13 +6211,13 @@ function weighted(players,weights,trait,injury=false){
   for(const p of players){value-=weight(p);if(value<0)return p;}
   return players.at(-1);
 }
-function attempt(l,side,minute,intensity,edge,space){
+function attempt(l,side,minute,intensity,edge,space,sharpness=0){
   const attackers=active(l.teams[side]),defenders=active(l.teams[1-side]);
   if(!attackers.length)return;
   const shooter=weighted(attackers,{GOL:.02,LAT:1.15,ZAG:.65,MEI:2.7,ATA:6.8});
   const keeper=defenders.find(p=>role(p)==='GOL');
   const stats=l.stats;
-  const ordinary=.042+Math.random()*.169+.0011*(fitnessValue(shooter)-(keeper?fitnessValue(keeper):37))+.020*(intensity-1)+.021*edge+profileAdjustment(shooter,'finishing')-profileAdjustment(keeper,'saving');
+  const ordinary=.042+sharpness+Math.random()*.169+.0011*(fitnessValue(shooter)-(keeper?fitnessValue(keeper):37))+.020*(intensity-1)+.021*edge+profileAdjustment(shooter,'finishing')-profileAdjustment(keeper,'saving');
   const baseQuality=clamp(ordinary,.025,.31);
   const quality=clamp(baseQuality+space+(space>0?profileAdjustment(shooter,'transition'):0),.025,.36);
   stats.shots[side]++;stats.xg[side]+=quality;
@@ -6225,7 +6282,7 @@ function playMinutes(l,count,homeStrategy,awayStrategy){
   while(l.minute<end){
     // Changes in personnel and formation immediately affect that team's sectors.
     if(l.minute%15===0)for(let side=0;side<2;side++)substitute(l,side);
-    const profiles=l.teams.map(sectorProfile);
+    const profiles=l.teams.map(team=>sectorProfile(team,l.tacticalVersion===1));
     const plans=[strategyOf(l,0,homeStrategy,profiles),strategyOf(l,1,awayStrategy,profiles)];
     const minute=++l.minute;
     const margin=strategicMargin(l);
@@ -6249,7 +6306,7 @@ function playMinutes(l,count,homeStrategy,awayStrategy){
     // Two overextended attacks cannot convert every turnover into a clean chance.
     const recoveryShape=1-.80*clamp((plan.attack-1)/.42,0,1);
     const space=.04*Math.max(0,opponent.exposure-1)*recoveryShape*(plan.transition??1);
-    if(Math.random()<chance)attempt(l,side,minute,plan.attack,edge,space);
+    if(Math.random()<chance)attempt(l,side,minute,plan.attack,edge,space,plan.sharpness);
     if(Math.random()<(profile?.fouls??.247))foul(l,1-side,minute);
     if(minute<90)checkInjury(l);
     if(minute%15===0)finishPeriod(l);
@@ -6441,6 +6498,7 @@ function finishSeason(game) {
 return {canFinishSeason,finishSeason};
 })();
 const module_career_view = (()=>{
+const {tacticalLineup,tacticalFit,tacticalStyles,crowdLevel} = module_tactical_fit;
 const {commercialView,commercialSummary} = module_commercial;
 const {financialProjection} = module_financial_projection;
 const {paymentsView} = module_payments;
@@ -6512,12 +6570,20 @@ function snapshot(game,revision,compact=false) {
   if(bank)bank.offers=bank.offers.map(offer=>({...offer,pressure:creditPressure(bank,offer)}));
   const scout=isBankrupt(game)?null:opponentScout(game,{fixture:current});
   if(scout)scout.styleIfCPU=cpuIdentity(scout.opponentClubId);
+  const assigned=new Map(game.lineupAssignments?.map(({id,pos})=>[id,pos]));
+  const selected=new Set(game.lineup??[]);
+  const shape=tacticalLineup(game.roster.filter(p=>selected.has(p.id)).map(p=>({...p,assignment:assigned.get(p.id)??p.pos})));
+  const tacticPreview=current?{fitness:Math.round(shape.fitness),wrong:shape.wrong,support:stadium?Math.round(crowdLevel({attendance:stadium.expectedAttendance??stadium.attendance,capacity:stadium.capacity,promotion:stadium.promotion})*100):null,
+    styles:Object.fromEntries(tacticalStyles.map(style=>{
+      const fit=tacticalFit(style,shape);
+      return [style,fit>=.025?1:fit<-.025?-1:0];
+    }))}:null;
   const coach=coachView(game),vestiario=game.startYear===2026?squadEventsView(game):null;
   const evolution=evolutionView(game,coach,vestiario,transferCalendar(game),bank);
   const info=compact?{commercial:commercialSummary(game),projection:null}:financeDetails(game,revision);
   const {commercial,projection}=info;
   return {...result,followingMatchDate:followingOwn?simulationDate({year:game.year,round:followingOwn.round}):null,nextMatchDate:upcomingOwn?simulationDate({year:game.year,round:upcomingOwn.round}):null,nextHomeDate:next?simulationDate({year:game.year,round:next.round}):null,commercial,projection,payments:paymentsView(game,true),evolution,coach,vestiario,contractTalks:activeContractTalks(game),payroll:game.startYear===2026?payrollView(game):null,bank,stadium:stadiumExpansionView(game),stadiumTicket:ticket,stadiumNext:stadium,stadiumOptions,roundDesk:roundDesk(game,current,bank,current?.home===game.clubId?stadiumOptions:null),
-    scout,
+    scout,tacticPreview,
     pregameTraining:!trainingEnabled()||isBankrupt(game)?null:trainingSummary(game),story:careerStory(game,table),transferCalendar:transferCalendar(game),lastRound:seasonEndRound(game),roster:game.roster.map(p=>presentPlayer({...p,eventBlocked:p.blocked??0,blocked:Math.max(p.blocked??0,p.injuryGames??0,p.suspensionGames??0),positionFit:positionFit(p),morale:readMorale(p),formEffect:Math.round((moraleFactor(p)-1)*100),value:marketValue(p),...(game.startYear===2026?{saleQuote:cpuListingPrice(p),saleListed:Boolean(game.transferListed?.[p.id])}:{}),renewalTerms:publicContractTerms(renewalTerms(game,p))})),revision,canFinishSeason:canFinishSeason(game),table,quadrangular:{B:standings(game,'C','B'),C:standings(game,'C','C')},upcoming:fixtures(game)};
 }
 
@@ -6533,14 +6599,14 @@ function browserSnapshot(game,revision,compact){
  if(!compact)return view;
  const {schedule,upcoming,academySelection,academyPromoted,contractTalks,coach,vestiario,evolution,
   startYear,year,round,clubId,balance,formation,lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
-  payroll,payments,commercial,projection,bank,stadium,stadiumTicket,stadiumNext,stadiumOptions,roundDesk,scout,pregameTraining,story,transferCalendar,
+  payroll,payments,commercial,projection,bank,stadium,stadiumTicket,stadiumNext,stadiumOptions,roundDesk,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular}=view;
  const own=m=>m.home===clubId||m.away===clubId;
  const ticketInfo=t=>t?{atHome:t.atHome,promotion:t.promotion,regularTicket:t.regularTicket,ticketPrice:t.ticketPrice,minTicket:t.minTicket,maxTicket:t.maxTicket,recentForm:t.recentForm}:null;
  const deskInfo=roundDesk?{round:roundDesk.round,home:roundDesk.home,payment:roundDesk.payment,travel:roundDesk.travel}:null;
  // Keep the same readable structure for the relevant fixtures and for old saves.
  return {startYear,year,round,clubId,balance,formation,followingMatchDate:view.followingMatchDate,nextMatchDate:view.nextMatchDate,nextHomeDate:view.nextHomeDate,...(game.competitionRules?{competitionRules:game.competitionRules}:{}),...(game.lastNationalExit?{lastNationalExit:game.lastNationalExit}:{}),pregameStyle:view.pregameStyle??'balanced',lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
-  payroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,pregameTraining,story,transferCalendar,
+  payroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular,revision,...(view.terminationLog?.length?{terminationLog:view.terminationLog}:{}),academySelection,academyPromoted,contractTalks,coach,vestiario,evolution:{notifications:evolution.notifications,board:evolution.board},
   upcoming:upcoming.filter(own).map(calendarFixture),schedule:schedule.filter(own).map(calendarFixture)};
 }
@@ -8913,12 +8979,21 @@ function arenaPulse(){
  const b=g.evolution?.board,read=new Set(evoRead('read',[])),alerts=inboxRows().filter(n=>!read.has(n.id)).slice(0,3);
  return '<div class="arena-pulse"><section class="box pad">'+head('Pulso do clube',icon('chart'))+bar('Condição física',avg('fitness'))+(roster.some(p=>Number.isFinite(p.morale))?bar('Moral do elenco (neutra: 50%)',Math.round((avg('morale')+100)/2)):'')+(b?bar('Diretoria',b.confidence)+bar('Torcida',b.fanConfidence):'')+'</section><section class="box pad">'+head('Na sua mesa','<button class="small" data-nav="notifications">Abrir caixa</button>')+(alerts.length?alerts.map(n=>'<article class="arena-alert"><b>'+esc(n.title)+'</b><p>'+esc(n.body)+'</p><button class="small" data-inbox-open="'+esc(n.id)+'">Resolver '+icon('chev')+'</button></article>').join(''):'<p class="empty">Tudo em dia por aqui. Hora de pensar no próximo jogo.</p>')+'</section></div>';
 }
-const pregameStyles=[['balanced','Equilibrado','Sem bônus ou riscos específicos'],['press','Pressão alta','Recupera a bola cedo · desgasta mais'],['transition','Transição rápida','Explora espaços · menos posse'],['possession','Posse de bola','Controla o ritmo · menos verticalidade'],['block','Bloco baixo','Fecha espaços · menos ataque']];
+const pregameStyles=[['balanced','Equilibrado','Opção segura quando não há leitura clara'],['press','Pressão alta','Recupera a bola cedo · desgasta mais'],['transition','Transição rápida','Explora espaços · menos posse'],['possession','Posse de bola','Controla o ritmo · menos verticalidade'],['block','Bloco baixo','Fecha espaços · menos ataque']];
+const pregameHints={press:'Prefira titulares descansados e gente para recuperar a bola no meio.',transition:'Dê saída ao contra-ataque com atacantes bem encaixados ou um jogador vertical.',possession:'Três meias bem encaixados já ajudam; armadores e boa saída de bola somam.',block:'Uma linha de pelo menos quatro defensores na posição sustenta melhor o bloco.'};
 function pregamePanel(){
  if(live.match||!hasCurrentFixture())return '';
  const {style,human}=g.scout?scoutReads(g.scout):{};
  const counter={press:'transition',transition:'block',block:'possession',possession:'press'}[style?.id];
- return '<section class="box pad pregame-panel">'+head('Estilo pré-jogo',icon('pitch'))+(style?'<p class="note">Rival: <b>'+esc(style.label)+'</b></p>':human?'<p class="note">Estilo do rival privado.</p>':'')+'<div class="pregame-grid">'+pregameStyles.map(([id,label,desc])=>'<button class="pregame-option '+((g.pregameStyle??'balanced')===id?'on':'')+'" data-pregame-style="'+id+'" aria-pressed="'+((g.pregameStyle??'balanced')===id)+'"><b>'+label+((g.pregameStyle??'balanced')===id?' ✓':'')+'</b><small>'+desc+'</small>'+(counter===id?'<small class="positive">Boa opção contra o rival</small>':'')+'</button>').join('')+'</div></section>';
+ const fit=g.tacticPreview, own=(g.pregameStyle??'balanced');
+ const crowd=fit?.support==null?'':(' · Apoio previsto: '+(fit.support>=62?'forte':fit.support>=32?'moderado':'baixo'));
+ return '<section class="box pad pregame-panel">'+head('Plano de jogo',icon('pitch'))+
+  (fit?'<p class="note"><b>'+esc(g.formation)+'</b> · Fôlego da linha: '+esc(fit.fitness)+'%'+(fit.wrong?' · '+esc(fit.wrong)+' fora da posição':'')+crowd+'</p>':'')+
+  (style?'<p class="note">Tendência do rival: <b>'+esc(style.label)+'</b></p>':human?'<p class="note">O plano do outro treinador é privado.</p>':'')+
+  '<div class="pregame-grid">'+pregameStyles.map(([id,label,desc])=>'<button class="pregame-option '+(own===id?'on':'')+'" data-pregame-style="'+id+'" aria-pressed="'+(own===id)+'"><b>'+label+(own===id?' ✓':'')+'</b><small>'+desc+'</small>'+
+   (fit?.styles[id]!=null?'<small class="'+(fit.styles[id]>0?'positive':'muted')+'">'+(fit.styles[id]>0?'Bom encaixe':fit.styles[id]<0?'Pede ajuste':'Encaixe neutro')+(counter===id?' · Combina contra o rival':'')+'</small>':counter===id?'<small class="positive">Boa opção contra o rival</small>':'')+
+  '</button>').join('')+'</div><p class="note">'+esc(pregameHints[own]??'O estilo escolhido ajuda, mas escalação, condição física e leitura do placar continuam contando.')+'</p>'+
+  '<button class="small" data-nav="lineup">Rever escalação</button></section>';
 }
 function dashboard(){
  if(g.bank?.failed)return backupStrip()+bankruptcyNotice()+coachDashboard()+careerPanel();

@@ -2428,12 +2428,21 @@ function arenaPulse(){
  const b=g.evolution?.board,read=new Set(evoRead('read',[])),alerts=inboxRows().filter(n=>!read.has(n.id)).slice(0,3);
  return '<div class="arena-pulse"><section class="box pad">'+head('Pulso do clube',icon('chart'))+bar('Condição física',avg('fitness'))+(roster.some(p=>Number.isFinite(p.morale))?bar('Moral do elenco (neutra: 50%)',Math.round((avg('morale')+100)/2)):'')+(b?bar('Diretoria',b.confidence)+bar('Torcida',b.fanConfidence):'')+'</section><section class="box pad">'+head('Na sua mesa','<button class="small" data-nav="notifications">Abrir caixa</button>')+(alerts.length?alerts.map(n=>'<article class="arena-alert"><b>'+esc(n.title)+'</b><p>'+esc(n.body)+'</p><button class="small" data-inbox-open="'+esc(n.id)+'">Resolver '+icon('chev')+'</button></article>').join(''):'<p class="empty">Tudo em dia por aqui. Hora de pensar no próximo jogo.</p>')+'</section></div>';
 }
-const pregameStyles=[['balanced','Equilibrado','Sem bônus ou riscos específicos'],['press','Pressão alta','Recupera a bola cedo · desgasta mais'],['transition','Transição rápida','Explora espaços · menos posse'],['possession','Posse de bola','Controla o ritmo · menos verticalidade'],['block','Bloco baixo','Fecha espaços · menos ataque']];
+const pregameStyles=[['balanced','Equilibrado','Opção segura quando não há leitura clara'],['press','Pressão alta','Recupera a bola cedo · desgasta mais'],['transition','Transição rápida','Explora espaços · menos posse'],['possession','Posse de bola','Controla o ritmo · menos verticalidade'],['block','Bloco baixo','Fecha espaços · menos ataque']];
+const pregameHints={press:'Prefira titulares descansados e gente para recuperar a bola no meio.',transition:'Dê saída ao contra-ataque com atacantes bem encaixados ou um jogador vertical.',possession:'Três meias bem encaixados já ajudam; armadores e boa saída de bola somam.',block:'Uma linha de pelo menos quatro defensores na posição sustenta melhor o bloco.'};
 function pregamePanel(){
  if(live.match||!hasCurrentFixture())return '';
  const {style,human}=g.scout?scoutReads(g.scout):{};
  const counter={press:'transition',transition:'block',block:'possession',possession:'press'}[style?.id];
- return '<section class="box pad pregame-panel">'+head('Estilo pré-jogo',icon('pitch'))+(style?'<p class="note">Rival: <b>'+esc(style.label)+'</b></p>':human?'<p class="note">Estilo do rival privado.</p>':'')+'<div class="pregame-grid">'+pregameStyles.map(([id,label,desc])=>'<button class="pregame-option '+((g.pregameStyle??'balanced')===id?'on':'')+'" data-pregame-style="'+id+'" aria-pressed="'+((g.pregameStyle??'balanced')===id)+'"><b>'+label+((g.pregameStyle??'balanced')===id?' ✓':'')+'</b><small>'+desc+'</small>'+(counter===id?'<small class="positive">Boa opção contra o rival</small>':'')+'</button>').join('')+'</div></section>';
+ const fit=g.tacticPreview, own=(g.pregameStyle??'balanced');
+ const crowd=fit?.support==null?'':(' · Apoio previsto: '+(fit.support>=62?'forte':fit.support>=32?'moderado':'baixo'));
+ return '<section class="box pad pregame-panel">'+head('Plano de jogo',icon('pitch'))+
+  (fit?'<p class="note"><b>'+esc(g.formation)+'</b> · Fôlego da linha: '+esc(fit.fitness)+'%'+(fit.wrong?' · '+esc(fit.wrong)+' fora da posição':'')+crowd+'</p>':'')+
+  (style?'<p class="note">Tendência do rival: <b>'+esc(style.label)+'</b></p>':human?'<p class="note">O plano do outro treinador é privado.</p>':'')+
+  '<div class="pregame-grid">'+pregameStyles.map(([id,label,desc])=>'<button class="pregame-option '+(own===id?'on':'')+'" data-pregame-style="'+id+'" aria-pressed="'+(own===id)+'"><b>'+label+(own===id?' ✓':'')+'</b><small>'+desc+'</small>'+
+   (fit?.styles[id]!=null?'<small class="'+(fit.styles[id]>0?'positive':'muted')+'">'+(fit.styles[id]>0?'Bom encaixe':fit.styles[id]<0?'Pede ajuste':'Encaixe neutro')+(counter===id?' · Combina contra o rival':'')+'</small>':counter===id?'<small class="positive">Boa opção contra o rival</small>':'')+
+  '</button>').join('')+'</div><p class="note">'+esc(pregameHints[own]??'O estilo escolhido ajuda, mas escalação, condição física e leitura do placar continuam contando.')+'</p>'+
+  '<button class="small" data-nav="lineup">Rever escalação</button></section>';
 }
 function dashboard(){
  if(g.bank?.failed)return backupStrip()+bankruptcyNotice()+coachDashboard()+careerPanel();
