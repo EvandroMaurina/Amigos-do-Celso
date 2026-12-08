@@ -447,6 +447,12 @@ body.open .arena-shell .shade{z-index:100;pointer-events:auto}
 
 .xp-panel{display:grid;gap:7px;padding:10px 0 12px}.xp-panel .row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.xp-panel progress{width:100%;height:12px;accent-color:#a6cf55}.xp-panel small{color:var(--sub)}
 
+
+.sale-summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,15rem);gap:12px;align-items:center;margin:10px 0 14px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2)}
+.sale-identity{min-width:0;overflow-wrap:anywhere}.sale-identity strong,.sale-identity small{display:block}.sale-identity small,.sale-key-stats dt{color:var(--sub);font-size:.8rem;line-height:1.35}.sale-identity small{margin-top:4px}
+.sale-key-stats{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:10px;margin:0}.sale-key-stats>div{min-width:0;padding-inline-start:9px;border-inline-start:1px solid var(--border)}.sale-key-stats dd{margin:3px 0 0;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.sale-overall dd{font-size:1.22rem;line-height:1.1}
+.sale-price-context{font-size:.84rem;color:var(--sub);margin:0 0 9px}.sale-details .compact-help{margin-bottom:10px}
+@media(max-width:600px){.sale-summary{grid-template-columns:minmax(0,1fr);gap:10px}.sale-key-stats{padding-top:8px;border-top:1px solid var(--border)}.sale-key-stats>div:first-child{padding-inline-start:0;border-inline-start:0}}
 .sale-offer{margin:12px 0}.sale-offer h3{margin:0}.sale-info{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px;margin:12px 0}.sale-info>div{min-width:0;padding:8px;border:1px solid var(--border);border-radius:7px}.sale-info small,.sale-info b{display:block;overflow-wrap:anywhere}.sale-info small{color:var(--sub);font-size:.78rem}.sale-details{margin:10px 0}.sale-details button{margin-bottom:8px}@media(max-width:480px){.sale-info{grid-template-columns:repeat(2,minmax(0,1fr))}.sale-offer>.row{flex-wrap:wrap;gap:8px}}
 
 .market-consent{position:fixed;inset:0;z-index:10000;background:#000b;display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box}.market-consent>section{width:min(100%,440px);max-height:90dvh;overflow:auto;background:var(--panel,#18231f)}.market-consent button{min-height:44px;flex:1}.market-consent .actions{display:flex;flex-wrap:wrap;gap:8px}
@@ -1168,11 +1174,16 @@ function marketPage(){
 }
 
 function playerAgeLabel(p){if(p.age==null)return 'Idade indisponível';return esc(p.age)+(p.rosterSource==='simulation-europe'?' anos · fictício':p.birthDate?' anos':p.rosterSource||p.reference?' anos · estimativa':' anos · simulação');}
+function salePlayerRole(p){return g.lineup?.includes(p.id)?'Titular':'Reserva';}
+function salePlayerOverall(p){return Number.isFinite(p.overall)&&p.overall>0?String(p.overall):'—';}
+function salePlayerValue(p){return Number.isFinite(p.value)&&p.value>=0?money(p.value):'Valor indisponível';}
 function salePlayerOptionLabel(p){
  const age=Number.isInteger(p.age)&&p.age>0?p.age+' anos':'Idade indisponível';
- const role=g.lineup?.includes(p.id)?'Titular':'Reserva';
- const value=Number.isFinite(p.value)&&p.value>=0?money(p.value):'Valor indisponível';
- return esc([p.name,age,role,value,p.pos].filter(Boolean).join(' · '));
+ return esc([p.name,'Força '+salePlayerOverall(p),age,salePlayerRole(p),salePlayerValue(p),p.pos].filter(Boolean).join(' · '));
+}
+function salePlayerSummary(p){
+ const age=Number.isInteger(p.age)&&p.age>0?playerAgeLabel(p):'Idade indisponível';
+ return '<div class="sale-summary"><div class="sale-identity"><strong>'+esc(p.name)+'</strong><small>'+esc(detailedPos(p))+' · '+age+' · '+salePlayerRole(p)+'</small></div><dl class="sale-key-stats"><div class="sale-overall"><dt>Força geral</dt><dd>'+esc(salePlayerOverall(p))+'</dd></div><div><dt>Valor de mercado</dt><dd>'+esc(salePlayerValue(p))+'</dd></div></dl></div>';
 }
 function playerLabel(p){
  const born=p.birthDate?'<small class="tiny">'+(/^https:\/\//.test(p.birthSource??'')?'<a href="'+esc(p.birthSource)+'" target="_blank" rel="noopener">Nascimento: '+esc(fmtDate(p.birthDate))+'</a>':'Nascimento: '+esc(fmtDate(p.birthDate)))+'</small>':'';
@@ -1224,7 +1235,7 @@ function sellList(){
  const outfield=available.length-goalkeepers;
  const choices=g.roster.filter(p=>!listed.has(p.id)&&!p.transferHold&&!p.saleListed&&goalkeepers-Number(!p.blocked&&p.pos==='GOL')>=1&&outfield-Number(!p.blocked&&p.pos!=='GOL')>=10).sort(byPosition);
  const chosen=choices.find(p=>p.id===chosenSale)||choices[0];
- const selector=chosen?'<form id="market-list"><label class="field-label" for="sale-player">Jogador do seu elenco</label><select class="field" id="sale-player" name="playerId">'+choices.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===chosen.id?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('')+'</select>'+'<div class="statline"><span>Valor de mercado</span><b>'+money(chosen.value)+'</b></div><label class="field-label">Preço pedido (R$)'+moneyInput('price',chosen.value,'required')+'</label>'+'<button class="primary" type="submit">Anunciar jogador</button></form>':'<p class="empty">Nenhum jogador disponível para anúncio. O elenco deve manter um goleiro e dez jogadores de linha aptos.</p>';
+ const selector=chosen?'<form id="market-list"><label class="field-label" for="sale-player">Jogador do seu elenco</label><select class="field" id="sale-player" name="playerId">'+choices.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===chosen.id?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('')+'</select>'+salePlayerSummary(chosen)+'<label class="field-label">Preço pedido (R$)'+moneyInput('price',chosen.value,'required')+'</label>'+'<button class="primary" type="submit">Anunciar jogador</button></form>':'<p class="empty">Nenhum jogador disponível para anúncio. O elenco deve manter um goleiro e dez jogadores de linha aptos.</p>';
  return '<div class="market-entry"><section class="box pad">'+head('Anunciar jogador')+selector+'<p class="note">O preço pedido fica fixo até retirar o anúncio.</p></section><section class="box pad">'+head('Meus anúncios','<span class="counter">'+offers.length+'</span>')+(offers.length?offers.map(o=>'<div class="listed-player"><div>'+playerLabel(o.player)+youthStyle(o.player)+'<small class="price">'+money(o.price)+(o.discountPercent>0?' · −'+esc(o.discountPercent)+'%':o.discountPercent<0?' · +'+esc(-o.discountPercent)+'%':'')+'</small></div><button class="small" data-cancel="'+esc(o.id)+'">Retirar</button></div>').join(''):'<p class="muted">Você ainda não anunciou jogadores neste mercado.</p>')+'</section></div>';
 }
 
@@ -1605,7 +1616,7 @@ function clubSaleDesk(){
  const pool=available.filter(p=>!known.has(p.id)&&keepers-Number(p.pos==='GOL')>=1&&available.length-keepers-Number(p.pos!=='GOL')>=10);
  const chosen=available.find(p=>p.id===clubSale),current=listed.find(o=>o.player.id===clubSale);
  const choices='<option value="">Escolha um jogador</option>'+available.filter(p=>pool.includes(p)||known.has(p.id)).slice().sort(byPosition).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===clubSale?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('');
- const editor=(pool.length||listed.length)?'<form id="desk-list"><label class="field-label" for="club-sale-player">Colocar à venda para os clubes</label><select class="field" name="playerId" id="club-sale-player" required>'+choices+'</select>'+(chosen?salePlayerDetails(chosen,current?.price??chosen.value)+'<div class="statline"><span>Valor de mercado</span><b>'+money(chosen.value)+'</b></div><label class="field-label">Preço pedido (R$)'+moneyInput('price',current?.price??chosen.value,'required')+'</label>':'')+
+ const editor=(pool.length||listed.length)?'<form id="desk-list"><label class="field-label" for="club-sale-player">Colocar à venda para os clubes</label><select class="field" name="playerId" id="club-sale-player" required>'+choices+'</select>'+(chosen?salePlayerDetails(chosen,current?.price??chosen.value)+'<label class="field-label">Preço pedido (R$)'+moneyInput('price',current?.price??chosen.value,'required')+'</label>':'')+
  '<button class="primary" type="submit" '+(chosen?'':'disabled')+'>'+(current?'Atualizar preço':'Anunciar jogador')+'</button></form>':'<p class="muted">Nenhum atleta disponível sem comprometer a escalação.</p>';
  return '<section class="box pad">'+head('Lista de transferências','<span class="counter">'+listed.length+' anunciados</span>')+editor+
  listed.map(o=>'<div class="listed-player"><div><b>'+esc(o.player.name)+'</b><small class="tiny">À venda por '+money(o.price)+'</small></div><button class="small" data-edit-listing="'+esc(o.player.id)+'">Editar preço</button><button class="small" data-desk-unlist="'+esc(o.player.id)+'">Retirar anúncio</button></div>').join('')+'</section>';
@@ -1613,10 +1624,10 @@ function clubSaleDesk(){
 function salePlayerDetails(p,price){
  if(!p)return '';
  const c=p.contract,market=p.value??0,delta=market>0&&Number.isFinite(price)?Math.round((price/market-1)*100):null;
- const stats=[['Idade',playerAgeLabel(p)],['Posição',detailedPos(p)],['Escalação',g.lineup.includes(p.id)?'Titular':'Reserva'],['Overall / potencial',p.overall+' / '+p.potential],['Valor de mercado',money(market)],['Salário mensal',c?money(c.monthlySalary):'—'],['Contrato até',c?'31/12/'+c.throughYear:'—'],['Papel no contrato',({prospect:'Promessa',squad:'Composição',important:'Importante',starter:'Titular absoluto'})[c?.role]??'—'],['Jogos / minutos',(p.apps??0)+' / '+Math.round(p.seasonMinutes??p.developmentMinutes??0)],['Gols / assistências',(p.goals??0)+' / '+(p.assists??0)],['Nota média',noteValue(p.form)],['Moral',p.morale==null?'—':p.morale+'%'],['Outros atletas na posição',g.roster.filter(x=>x.id!==p.id&&x.pos===p.pos&&!x.transferHold).length]];
- if(delta!==null)stats.push(['Oferta x mercado',(delta>0?'+':'')+delta+'%']);
+ const stats=[['Potencial',p.potential??'—'],['Salário mensal',c?money(c.monthlySalary):'—'],['Contrato até',c?'31/12/'+c.throughYear:'—'],['Papel no contrato',({prospect:'Promessa',squad:'Composição',important:'Importante',starter:'Titular absoluto'})[c?.role]??'—'],['Jogos / minutos',(p.apps??0)+' / '+Math.round(p.seasonMinutes??p.developmentMinutes??0)],['Gols / assistências',(p.goals??0)+' / '+(p.assists??0)],['Nota média',noteValue(p.form)],['Moral',p.morale==null?'—':p.morale+'%'],['Outros atletas na posição',g.roster.filter(x=>x.id!==p.id&&x.pos===p.pos&&!x.transferHold).length]];
  if(c)stats.push(['Salário anualizado (referência)',money(c.monthlySalary*12)]);
- return '<div class="sale-details"><div class="sale-info">'+stats.map(([k,v])=>'<div><small>'+esc(k)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><button type="button" class="small" data-arena-player="'+esc(p.id)+'">Perfil e evolução</button>'+playerStatusBadges(p)+'</div>';
+ return '<div class="sale-details">'+salePlayerSummary(p)+(delta!==null&&delta!==0?'<p class="sale-price-context">Preço em relação ao mercado: <b>'+(delta>0?'+':'')+delta+'%</b></p>':'')+'<details class="compact-help"><summary>Contrato e desempenho</summary><div class="sale-info">'+stats.map(([k,v])=>'<div><small>'+esc(k)+'</small><b>'+esc(v)+'</b></div>').join('')+'</div><button type="button" class="small" data-arena-player="'+esc(p.id)+'">Perfil e evolução</button></details>'+playerStatusBadges(p)+'</div>';
+
 }
 function saleOfferCard(e){const p=g.roster.find(x=>x.id===e.player.id)??e.player;return '<article class="box pad sale-offer"><div class="row"><div><h3>'+esc(p.name)+'</h3><small>Proposta de '+esc(club(e.clubId).name)+'</small></div><div><small>Valor oferecido</small><h3>'+money(e.price)+'</h3></div></div>'+salePlayerDetails(p,e.price)+'<button class="primary" data-desk-offer="'+esc(e.id)+'" '+(desk.deal||live.match?'disabled':'')+'>Negociar venda</button></article>';}
 function clubOffers(){
