@@ -1168,6 +1168,12 @@ function marketPage(){
 }
 
 function playerAgeLabel(p){if(p.age==null)return 'Idade indisponível';return esc(p.age)+(p.rosterSource==='simulation-europe'?' anos · fictício':p.birthDate?' anos':p.rosterSource||p.reference?' anos · estimativa':' anos · simulação');}
+function salePlayerOptionLabel(p){
+ const age=Number.isInteger(p.age)&&p.age>0?p.age+' anos':'Idade indisponível';
+ const role=g.lineup?.includes(p.id)?'Titular':'Reserva';
+ const value=Number.isFinite(p.value)&&p.value>=0?money(p.value):'Valor indisponível';
+ return esc([p.name,age,role,value,p.pos].filter(Boolean).join(' · '));
+}
 function playerLabel(p){
  const born=p.birthDate?'<small class="tiny">'+(/^https:\/\//.test(p.birthSource??'')?'<a href="'+esc(p.birthSource)+'" target="_blank" rel="noopener">Nascimento: '+esc(fmtDate(p.birthDate))+'</a>':'Nascimento: '+esc(fmtDate(p.birthDate)))+'</small>':'';
  const r=p.reference,src=r?.sourceUrl,rating=p.ratingReference;
@@ -1218,7 +1224,7 @@ function sellList(){
  const outfield=available.length-goalkeepers;
  const choices=g.roster.filter(p=>!listed.has(p.id)&&!p.transferHold&&!p.saleListed&&goalkeepers-Number(!p.blocked&&p.pos==='GOL')>=1&&outfield-Number(!p.blocked&&p.pos!=='GOL')>=10).sort(byPosition);
  const chosen=choices.find(p=>p.id===chosenSale)||choices[0];
- const selector=chosen?'<form id="market-list"><label class="field-label" for="sale-player">Jogador do seu elenco</label><select class="field" id="sale-player" name="playerId">'+choices.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===chosen.id?'selected':'')+'>'+esc(p.name)+' · '+esc(p.pos)+' · '+esc(p.overall)+'</option>').join('')+'</select>'+'<div class="statline"><span>Valor de mercado</span><b>'+money(chosen.value)+'</b></div><label class="field-label">Preço pedido (R$)'+moneyInput('price',chosen.value,'required')+'</label>'+'<button class="primary" type="submit">Anunciar jogador</button></form>':'<p class="empty">Nenhum jogador disponível para anúncio. O elenco deve manter um goleiro e dez jogadores de linha aptos.</p>';
+ const selector=chosen?'<form id="market-list"><label class="field-label" for="sale-player">Jogador do seu elenco</label><select class="field" id="sale-player" name="playerId">'+choices.map(p=>'<option value="'+esc(p.id)+'" '+(p.id===chosen.id?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('')+'</select>'+'<div class="statline"><span>Valor de mercado</span><b>'+money(chosen.value)+'</b></div><label class="field-label">Preço pedido (R$)'+moneyInput('price',chosen.value,'required')+'</label>'+'<button class="primary" type="submit">Anunciar jogador</button></form>':'<p class="empty">Nenhum jogador disponível para anúncio. O elenco deve manter um goleiro e dez jogadores de linha aptos.</p>';
  return '<div class="market-entry"><section class="box pad">'+head('Anunciar jogador')+selector+'<p class="note">O preço pedido fica fixo até retirar o anúncio.</p></section><section class="box pad">'+head('Meus anúncios','<span class="counter">'+offers.length+'</span>')+(offers.length?offers.map(o=>'<div class="listed-player"><div>'+playerLabel(o.player)+youthStyle(o.player)+'<small class="price">'+money(o.price)+(o.discountPercent>0?' · −'+esc(o.discountPercent)+'%':o.discountPercent<0?' · +'+esc(-o.discountPercent)+'%':'')+'</small></div><button class="small" data-cancel="'+esc(o.id)+'">Retirar</button></div>').join(''):'<p class="muted">Você ainda não anunciou jogadores neste mercado.</p>')+'</section></div>';
 }
 
@@ -1598,7 +1604,7 @@ function clubSaleDesk(){
  const listed=desk.listed??[],known=new Set(listed.map(o=>o.player.id)),available=g.roster.filter(p=>!p.blocked&&!p.transferHold),keepers=available.filter(p=>p.pos==='GOL').length;
  const pool=available.filter(p=>!known.has(p.id)&&keepers-Number(p.pos==='GOL')>=1&&available.length-keepers-Number(p.pos!=='GOL')>=10);
  const chosen=available.find(p=>p.id===clubSale),current=listed.find(o=>o.player.id===clubSale);
- const choices='<option value="">Escolha um jogador</option>'+available.filter(p=>pool.includes(p)||known.has(p.id)).slice().sort(byPosition).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===clubSale?'selected':'')+'>'+esc(p.name)+' · '+esc(p.pos)+' · '+esc(p.overall)+'</option>').join('');
+ const choices='<option value="">Escolha um jogador</option>'+available.filter(p=>pool.includes(p)||known.has(p.id)).slice().sort(byPosition).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===clubSale?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('');
  const editor=(pool.length||listed.length)?'<form id="desk-list"><label class="field-label" for="club-sale-player">Colocar à venda para os clubes</label><select class="field" name="playerId" id="club-sale-player" required>'+choices+'</select>'+(chosen?salePlayerDetails(chosen,current?.price??chosen.value)+'<div class="statline"><span>Valor de mercado</span><b>'+money(chosen.value)+'</b></div><label class="field-label">Preço pedido (R$)'+moneyInput('price',current?.price??chosen.value,'required')+'</label>':'')+
  '<button class="primary" type="submit" '+(chosen?'':'disabled')+'>'+(current?'Atualizar preço':'Anunciar jogador')+'</button></form>':'<p class="muted">Nenhum atleta disponível sem comprometer a escalação.</p>';
  return '<section class="box pad">'+head('Lista de transferências','<span class="counter">'+listed.length+' anunciados</span>')+editor+
