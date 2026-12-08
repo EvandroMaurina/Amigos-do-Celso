@@ -1225,23 +1225,27 @@ function appearanceMorale(player,rating,minutes){
  if(minutes<=0)return readMorale(player);
  // Small changes across repeated performances, not one bad day.
  const delta=rating>=8?8:rating>=7.2?5:rating>=6.6?2:rating>=5.9?-1:rating>=5.1?-5:-8;
- return adjustMorale(player,Math.round(delta*Math.min(1,Math.max(0,minutes/70))));
+ const current=readMorale(player);
+ // Moving farther towards an extreme takes consistent results, but a strong
+ // performance still allows a quick response to a bad run (and vice versa).
+ const resistance=Math.sign(current)===Math.sign(delta)?1-Math.abs(current)*.004:1;
+ return adjustMorale(player,Math.round(delta*resistance*Math.min(1,Math.max(0,minutes/70))));
 }
 function restMorale(player){
  const v=readMorale(player);
  // Only relax existing extremes between appearances.
- if(Math.abs(v)>25)adjustMorale(player,v>0?-1:1);
+ if(Math.abs(v)>25)adjustMorale(player,-Math.sign(v)*(Math.abs(v)>65?2:1));
 }
 
 // Collective form: only real completed fixtures count, including reserves.
 function applyTeamFormMorale(g,match){
  if(!match||match.hg==null||!([match.home,match.away].includes(g.clubId)))return 0;
- const recent=(g.schedule??[]).filter(m=>m.hg!=null&&m.round<=match.round&&(m.home===g.clubId||m.away===g.clubId)).slice(-5);
+ const recent=(g.schedule??[]).filter(m=>m.hg!=null&&m.round<=match.round&&(m.home===g.clubId||m.away===g.clubId)).sort((a,b)=>b.round-a.round).slice(0,5);
  const pts=m=>{const diff=(m.hg-m.ag)*(m.home===g.clubId?1:-1);return diff>0?3:diff===0?1:0;};
  const avg=recent.length?recent.reduce((n,m)=>n+pts(m),0)/recent.length:pts(match);
- const result=pts(match),bonus=result===3?3:result===1?0:-3;
+ const result=pts(match),bonus=result===3?2:result===1?0:-2;
  const trend=recent.length>=3?(avg>=2.2?2:avg<=.7?-2:0):0;
- for(const p of g.roster??[]){const delta=bonus+trend;adjustMorale(p,delta>0?Math.max(1,Math.round(delta*(1-Math.max(0,readMorale(p))*.007))):delta);}
+ for(const p of g.roster??[]){const delta=bonus+trend,v=readMorale(p);adjustMorale(p,Math.round(delta*(Math.sign(v)===Math.sign(delta)?1-Math.abs(v)*.006:1)));}
  return bonus+trend;
 }
 
@@ -1878,8 +1882,8 @@ const euroRates={serieA:5.4698,serieB:5.5983,serieC:5.57,serieA26:6.1926,serieC2
 function unscaledValue(p){
   const ageFactor=clamp(1.35-(p.age-18)*.038,.48,1.38);
   const upside=1+Math.max(0,p.potential-p.overall)*.022*clamp((34-p.age)/13,.12,1);
-  const exposure=clamp((p.seasonMinutes??(p.apps??0)*65)/900,0,1);
-  const recentForm=clamp(1+((p.form??6.5)-6.5)*(.045+.070*exposure),.76,1.30);
+  const exposure=clamp(Math.max(p.developmentMinutes??0,p.seasonMinutes??(p.apps??0)*65)/900,0,1);
+  const recentForm=clamp(1+((p.form??6.5)-6.5)*(.045+.084*exposure),.76,1.30);
   return 45000*Math.exp((p.overall-40)/9)*ageFactor*upside*recentForm;
 }
 // Simulated EUR price curve (fixed game exchange rate; not live quotes).
@@ -1894,14 +1898,16 @@ function europeanMarketValue(p){
  const ageFactor=ah===al?vh:vl+(vh-vl)*(age-al)/(ah-al);
  const upside=1+clamp((p.potential??rating)-rating,0,18)*.035*clamp((27-age)/9,0,1);
  const position={GOL:.58,LAT:.78,ZAG:.86,MEI:1,ATA:1.10}[p.pos]??1;
- const form=clamp(1+((p.form??6.5)-6.5)*.055*clamp((p.seasonMinutes??0)/900,0,1),.85,1.15);
+ const form=clamp(1+((p.form??6.5)-6.5)*.055*clamp(Math.max(p.developmentMinutes??0,p.seasonMinutes??0)/900,0,1),.85,1.15);
  return base*6.16e6*ageFactor*upside*position*form*(p.originLeague==='ENG'?1.12:1)*(p.euroValueVersion===2?(p.marketScale??1):1);
 }
 function marketValue(p){
-  if(['ENG','ESP','GER','ITA','FRA'].includes(p.originLeague))return Math.max(10000,Math.round(europeanMarketValue(p)/1000)*1000);
+  // Club form changes today's quote, not the historical benchmark or the player's ability.
+  const club=1+clamp(Number.isFinite(p.marketClubTrend)?p.marketClubTrend:0,-.085,.115);
+  if(['ENG','ESP','GER','ITA','FRA'].includes(p.originLeague))return Math.max(10000,Math.round(europeanMarketValue(p)*club/1000)*1000);
   let price=unscaledValue(p)*(p.marketScale??1);
   if(p.reference)price=p.reference.valueBRL*unscaledValue(p)/unscaledValue(p.reference)*(p.marketScale??1);
-  return Math.max(10000,Math.round(price/1000)*1000);
+  return Math.max(10000,Math.round(price*club/1000)*1000);
 }
 function calibrateSquad(roster,club,year,startYear=year){
   const historical=startYear===2026?players2026:players2024;
@@ -2020,15 +2026,24 @@ function developmentRate(p,rating,minutes=90){
   const ageRate=age<=18?1.65:age<=22?1.65-(age-18)*.17:age<=26?.97-(age-22)*.15:age<=30?.37-(age-26)*.085:0;
   // One point of overall is one full XP bar. Higher levels and proximity
   // to potential require more match exposure for the same point.
-  const levelRate=clamp(Math.pow(1.04,60-p.overall),.25,1.55);
+  const levelRate=clamp(Math.pow(1.036,64-p.overall)*Math.pow(1.024,-Math.max(0,p.overall-69)),.22,1.52);
   const gap=clamp(Math.sqrt(Math.max(0,p.potential-p.overall)/14),.14,1);
-  const grade=clamp(.18+(rating-5.9)*.80,0,1.50);
+  const grade=clamp(.16+(rating-5.9)*.82,0,1.50);
+  // Keep short cameos useful, but earn full development through minutes and
+  // sustained performances. Every point already won this season raises the bar.
+  const consistency=clamp(1+((p.form??6.5)-6.5)*.1,.88,1.13);
+  const momentum=1/(1+.08*Math.max(0,p.seasonGain??0));
+  const youth=age<=21?1.06:1;
+  const continuity=.74+.26*clamp((p.developmentMinutes??p.seasonMinutes??0)/720,0,1);
   if(rating<5.9)return -.085*clamp((5.9-rating)/.9,0,1.8)*share;
-  return p.overall>=p.potential?0:.37*ageRate*levelRate*gap*grade*Math.pow(share,1.18);
+  return p.overall>=p.potential?0:.37*ageRate*levelRate*gap*grade*consistency*momentum*youth*continuity*Math.pow(share,1.18);
 }
 function developmentLimit(p){
   const age=effectiveAge(p);
-  return age<=19?((p.form??6.5)>=7.15?7:6):age<=21?6:age<=23?5:age<=25?4:age<=27?3:age<=30?2:1;
+  const ageCap=age<=19?((p.form??6.5)>=7.15?7:6):age<=21?6:age<=23?5:age<=25?4:age<=27?3:age<=30?2:1;
+  const seasonStart=p.overall-(p.seasonGain??0)+(p.seasonLoss??0);
+  const levelCap=seasonStart>=88?2:seasonStart>=81?4:seasonStart>=76?5:7;
+  return Math.min(ageCap,levelCap);
 }
 function applyDevelopment(p,delta){
   const previous=p.overall, floor=Math.min(20,p.overall);
@@ -3698,7 +3713,45 @@ function settleIndividualTraining(game,plan,minutesById){
 
 return {TRAINING_DURATION_MS,scoreDrill,TEAM_TRAINING_REWARDS,trainingSummary,trainingState,startTraining,submitTraining,settleTraining};
 })();
+const module_market_form = (()=>{
+const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
+// Aggregate the last six results per club once per read of a given game/round.
+// A different restore (server requests or another career) has its own cache.
+const cache=new WeakMap();
+function recentClubs(game,through){
+ let current=cache.get(game);
+ const key=game.year+':'+through;
+ if(current?.key===key)return current.byClub;
+ const byClub=new Map();
+ function add(id,match,scored,conceded){
+  if(!byClub.has(id))byClub.set(id,[]);
+  byClub.get(id).push({round:match.round,points:scored>conceded?3:scored===conceded?1:0});
+ }
+ for(const m of game.schedule??[]){
+  if(m.round>through||!Number.isInteger(m.hg)||!Number.isInteger(m.ag))continue;
+  add(m.home,m,m.hg,m.ag);add(m.away,m,m.ag,m.hg);
+ }
+ for(const [id,rows] of byClub)byClub.set(id,rows.sort((a,b)=>b.round-a.round).slice(0,6));
+ current={key,byClub};cache.set(game,current);return byClub;
+}
+function clubMarketTrend(game,club=game.clubId,through=game.round-1){
+ if(game?.startYear!==2026||through<1)return 0;
+ const rows=recentClubs(game,through).get(club)??[];
+ return +clamp(rows.reduce((n,m)=>n+m.points-1.35,0)*.012,-.085,.115).toFixed(4);
+}
+function applyClubMarketTrend(roster,game,club=game.clubId,through=game.round-1){
+ const trend=clubMarketTrend(game,club,through);
+ for(const p of roster){
+  if(trend)p.marketClubTrend=trend;
+  else delete p.marketClubTrend;
+ }
+ return trend;
+}
+
+return {clubMarketTrend,applyClubMarketTrend};
+})();
 const module_engine = (()=>{
+const {applyClubMarketTrend} = module_market_form;
 const {enableCommercial,awardCommercialPrize,commercialActive,prepareCommercialRenewal} = module_commercial;
 const {enablePayments,requirePaymentDecision,decidePayments,updateTransferSanction} = module_payments;
 const {europeanClub,europeanSquad} = module_europe;
@@ -3774,6 +3827,7 @@ function bestEleven(roster,formation) {
 // Assign on-field roles without modifying a player's natural position. Keep preferred
 // starters (including temporarily unavailable ones) so they return after recovery.
 function repairLineup(g) {
+  if(modern(g))applyClubMarketTrend(g.roster,g);
   const index=new Map(g.roster.map(p=>[p.id,p]));
   const preferred=[...new Set(g.preferredLineup??g.lineup??[])].filter(id=>index.has(id));
   const slots=lineupPositions(g.formation);
@@ -3838,7 +3892,7 @@ function league(g,d,ids,start,returnLeg=true,stage=regular,group=null) {
   }
 }
 function resetYearStats(p,date,id){
-  p.morale=Math.round(readMorale(p)*.58);delete p.incidentPenalty;
+  p.morale=Math.round(readMorale(p)*.58);delete p.incidentPenalty;delete p.marketClubTrend;
   advanceAge(p,date,id);p.fitness=100;p.blocked=0;p.yellows=0;delete p.suspensionGames;delete p.injuryGames;delete p.injuryType;p.apps=0;p.goals=0;p.assists=0;
   p.lastRating=null;p.lastGain=0;p.seasonGain=0;p.seasonMinutes=0;
 }
@@ -3962,6 +4016,7 @@ function worldClub(game,id){
   state.through=through;
   for(const p of state.roster)refreshAge(p,calendar.date,id);
   catchUpCpu(state,game,id);
+  applyClubMarketTrend(state.roster,game,id);
   return state;
 }
 function observeCpu(g,live){
@@ -3973,7 +4028,7 @@ function observeCpu(g,live){
     for(const p of state.roster){
       const performance=played.get(p.id);
       recoverConditions(p,performance);
-      if(!performance||performance.minutes<=0)continue;
+      if(!performance||performance.minutes<=0){restMorale(p);continue;}
       p.apps=(p.apps??0)+1;
       p.goals=(p.goals??0)+performance.goals;
       p.assists=(p.assists??0)+performance.assists;
@@ -3981,6 +4036,9 @@ function observeCpu(g,live){
       recordAppearance(p,performance.rating,performance.minutes);
       appearanceMorale(p,performance.rating,performance.minutes);
     }
+    const result=g.schedule.find(m=>m.round===live.round&&m.home===live.home&&m.away===live.away);
+    if(result?.hg!=null)applyTeamFormMorale({...g,clubId:team.clubId,roster:state.roster},result);
+    applyClubMarketTrend(state.roster,g,team.clubId,live.round);
     state.observedFixtures=(state.observedYear===g.year?(state.observedFixtures??0):0)+1;
     state.observedYear=g.year;state.throughRound=g.round;
     if(resetStageBooking(g,g.divisionById[team.clubId],g.round))for(const p of state.roster)p.yellows=0;
@@ -4406,7 +4464,7 @@ function nextSeason(g) {
     if(modern(g))finishDevelopmentSeason(p,seasonMatches,year);
     p.seasonMinutes=0;
 
-    p.morale=Math.round(readMorale(p)*.58);delete p.incidentPenalty;
+    p.morale=Math.round(readMorale(p)*.58);delete p.incidentPenalty;delete p.marketClubTrend;
     advanceAge(p,g.year+'-01-05',g.clubId);
     p.fitness=100;
     p.blocked=0;
@@ -4533,7 +4591,7 @@ function advance(g,{overrides=[],world=[]}={}) {
     g.lastMatch.rankBefore=before??null;
     g.lastMatch.rankAfter=clubRank(g,own);
   }
-  if(own&&modern(g)&&!isBankrupt(g))applyTeamFormMorale(g,own);
+  if(own&&modern(g)&&!isBankrupt(g)){applyTeamFormMorale(g,own);applyClubMarketTrend(g.roster,g,g.clubId,own.round);}
   playoffs(g);
   settleCompetitionPrize(g);
   if(own&&resetStageBooking(g,own.division,g.round)){
@@ -5354,7 +5412,7 @@ function moveTo(p,roster,contract,registrationDate,sameCompetition){
  const numbers=new Set(roster.map(x=>x.number));
  let number=1;while(numbers.has(number))number++;
  const result={...p,number,apps:0,seasonMinutes:0,goals:0,assists:0,yellows:sameCompetition?p.yellows??0:0,suspensionGames:sameCompetition?p.suspensionGames??0:0,lastRating:null,lastGain:0};
- delete result.transferHold;delete result.salaryArrears;delete result.salaryPenalty;
+ delete result.transferHold;delete result.salaryArrears;delete result.salaryPenalty;delete result.marketClubTrend;
  if(contract)signContract(result,contract,registrationDate);
  roster.push(result);
  return result;
@@ -6534,7 +6592,7 @@ const catalog=CLUBS.map(club=>{
 });
 function presentPlayer(p){
  const profile=playerProfile(p);
- const {marketScale:privateScale,...publicPlayer}=p;
+ const {marketScale:privateScale,marketClubTrend:privateTrend,...publicPlayer}=p;
  if(publicPlayer.contract){const {signedOverall,...contract}=publicPlayer.contract;publicPlayer.contract=contract;}
  return profile?{...publicPlayer,profile:{id:profile.id,label:profile.label,description:profile.description}}:publicPlayer;
 }
@@ -6601,12 +6659,16 @@ function browserSnapshot(game,revision,compact){
   startYear,year,round,clubId,balance,formation,lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
   payroll,payments,commercial,projection,bank,stadium,stadiumTicket,stadiumNext,stadiumOptions,roundDesk,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular}=view;
+ const compactPayroll=payroll?{
+  monthlyWages:payroll.monthlyWages,monthlyIncome:payroll.monthlyIncome,monthlyNet:payroll.monthlyNet,monthlyOperations:payroll.monthlyOperations,
+  lastSettlement:payroll.lastSettlement
+ }:null;
  const own=m=>m.home===clubId||m.away===clubId;
  const ticketInfo=t=>t?{atHome:t.atHome,promotion:t.promotion,regularTicket:t.regularTicket,ticketPrice:t.ticketPrice,minTicket:t.minTicket,maxTicket:t.maxTicket,recentForm:t.recentForm}:null;
  const deskInfo=roundDesk?{round:roundDesk.round,home:roundDesk.home,payment:roundDesk.payment,travel:roundDesk.travel}:null;
  // Keep the same readable structure for the relevant fixtures and for old saves.
  return {startYear,year,round,clubId,balance,formation,followingMatchDate:view.followingMatchDate,nextMatchDate:view.nextMatchDate,nextHomeDate:view.nextHomeDate,...(game.competitionRules?{competitionRules:game.competitionRules}:{}),...(game.lastNationalExit?{lastNationalExit:game.lastNationalExit}:{}),pregameStyle:view.pregameStyle??'balanced',lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
-  payroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
+  payroll:compactPayroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular,revision,...(view.terminationLog?.length?{terminationLog:view.terminationLog}:{}),academySelection,academyPromoted,contractTalks,coach,vestiario,evolution:{notifications:evolution.notifications,board:evolution.board},
   upcoming:upcoming.filter(own).map(calendarFixture),schedule:schedule.filter(own).map(calendarFixture)};
 }
@@ -9056,6 +9118,10 @@ function positionalAlternatives(p){
   .sort((a,b)=>positionPercent(p,b)-positionPercent(p,a));
  return alt.length?'<small class="tiny positional-alternatives">Também pode jogar: '+alt.map(role=>role+' '+positionPercent(p,role)+'%').join(' · ')+'</small>':'';
 }
+function moraleLabel(p){
+ const n=Number(p?.morale)||0;
+ return n>=45?'Alta':n>=15?'Boa':n<=-40?'Muito baixa':n<=-15?'Baixa':'Estável';
+}
 function rosterPage(){
  const players=g.roster.slice(),bench=new Set(g.lineup.slice(11));
  const playerStatus=p=>rosterStatusValue(p);
@@ -9067,11 +9133,11 @@ function rosterPage(){
  });
  const sortIcon=key=>arenaRosterSort===key?(arenaRosterDir==='asc'?' ▲':' ▼'):'';
  const sortHead=(key,label)=>'<button class="table-sort" data-roster-sort="'+key+'">'+label+sortIcon(key)+'</button>';
- const row=p=>'<tr class="arena-row" data-player-card="'+esc(p.id)+'"><td><button class="arena-player-open" data-arena-player="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(detailedPos(p))+'</td><td>'+esc(p.age)+'</td><td>'+esc(playerStatus(p))+playerStatusBadges(p)+'</td><td><b>'+esc(p.overall)+'</b></td><td>'+(p.lastRating?noteValue(p.lastRating):'—')+'</td><td>'+noteValue(p.form)+'</td><td>'+esc(p.fitness)+'%</td><td><b>'+money(p.value)+'</b></td></tr>';
+ const row=p=>'<tr class="arena-row" data-player-card="'+esc(p.id)+'"><td><button class="arena-player-open" data-arena-player="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(detailedPos(p))+'</td><td>'+esc(p.age)+'</td><td>'+esc(playerStatus(p))+playerStatusBadges(p)+'</td><td><b>'+esc(p.overall)+'</b></td><td>'+esc(moraleLabel(p))+'</td><td>'+noteValue(p.form)+'</td><td>'+esc(p.fitness)+'%</td><td><b>'+money(p.value)+'</b></td></tr>';
  const rows=shown.map(row).join('');
  const season=players.slice().sort((a,b)=>b.goals-a.goals||b.apps-a.apps||b.overall-a.overall).map(p=>'<tr><td><button class="linklike" data-player-card="'+esc(p.id)+'">'+esc(p.name)+'</button></td><td>'+esc(p.number)+'</td><td>'+esc(p.potential)+'</td><td>'+esc(p.apps)+'</td><td>'+esc(p.goals)+'</td></tr>').join('');
  const coverage='<div class="coverage-grid">'+['GOL','LAT','ZAG','MEI','ATA'].map(pos=>{const all=players.filter(p=>p.pos===pos),starters=all.filter(p=>g.lineup.includes(p.id)).length;return '<div><small>'+posName[pos]+'</small><b>'+all.length+'</b><span>'+starters+' titulares</span></div>';}).join('')+'</div>';
- return heading(mine().name,'Elenco')+'<div class="stack"><section class="box pad">'+head('Plantel profissional','<div class="actions">'+(g.startYear===2026?'<button class="small" data-open-contracts>Vínculos</button>':'')+'<button class="small" data-nav="lineup">Editar escalação</button></div>')+'<div class="arena-filters"><label>Buscar jogador<input id="arena-roster-search" type="search" value="'+esc(arenaRosterSearch)+'" placeholder="Nome do atleta"></label><label>Posição<select id="arena-roster-pos">'+['all','GOL','ZAG','LAT','MEI','ATA'].map(x=>'<option value="'+x+'" '+(arenaRosterPos===x?'selected':'')+'>'+(x==='all'?'Todas':posName[x])+'</option>').join('')+'</select></label><label>Ordenar<select id="arena-roster-sort">'+Object.entries({position:'Posição',name:'Nome',overall:'Força',age:'Idade',value:'Valor',fitness:'Condição'}).map(([x,label])=>'<option value="'+x+'" '+(arenaRosterSort===x?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div><p class="tiny">'+shown.length+' de '+players.length+' atletas</p><div class="scroll"><table class="market-table roster-table"><thead><tr><th>'+sortHead('name','Jogador')+'</th><th>'+sortHead('position','Posição')+'</th><th>'+sortHead('age','Idade')+'</th><th>'+sortHead('status','Situação')+'</th><th>'+sortHead('overall','Força')+'</th><th>'+sortHead('lastRating','Última nota')+'</th><th>'+sortHead('form','Média')+'</th><th>'+sortHead('fitness','Condição')+'</th><th>'+sortHead('value','Valor')+'</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+coverage+'<details class="compact-help"><summary>Como funciona</summary><p class="note">A força muda aos poucos conforme idade, potencial, minutos, nota e overall. Uma sequência ruim ou falta de jogos pode reduzir a força.</p></details></section><details class="box pad"><summary>Estatísticas da temporada</summary><div class="scroll"><table><thead><tr><th>Jogador</th><th>Camisa</th><th>Potencial</th><th>Jogos</th><th>Gols</th></tr></thead><tbody>'+season+'</tbody></table></div></details></div>';
+ return heading(mine().name,'Elenco')+'<div class="stack"><section class="box pad">'+head('Plantel profissional','<div class="actions">'+(g.startYear===2026?'<button class="small" data-open-contracts>Vínculos</button>':'')+'<button class="small" data-nav="lineup">Editar escalação</button></div>')+'<div class="arena-filters"><label>Buscar jogador<input id="arena-roster-search" type="search" value="'+esc(arenaRosterSearch)+'" placeholder="Nome do atleta"></label><label>Posição<select id="arena-roster-pos">'+['all','GOL','ZAG','LAT','MEI','ATA'].map(x=>'<option value="'+x+'" '+(arenaRosterPos===x?'selected':'')+'>'+(x==='all'?'Todas':posName[x])+'</option>').join('')+'</select></label><label>Ordenar<select id="arena-roster-sort">'+Object.entries({position:'Posição',name:'Nome',overall:'Força',age:'Idade',value:'Valor',fitness:'Condição'}).map(([x,label])=>'<option value="'+x+'" '+(arenaRosterSort===x?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div><p class="tiny">'+shown.length+' de '+players.length+' atletas</p><div class="scroll"><table class="market-table roster-table"><thead><tr><th>'+sortHead('name','Jogador')+'</th><th>'+sortHead('position','Posição')+'</th><th>'+sortHead('age','Idade')+'</th><th>'+sortHead('status','Situação')+'</th><th>'+sortHead('overall','Força')+'</th><th>'+'Moral'+'</th><th>'+sortHead('form','Média')+'</th><th>'+sortHead('fitness','Condição')+'</th><th>'+sortHead('value','Valor')+'</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+coverage+'<details class="compact-help"><summary>Como funciona</summary><p class="note">Moral mexe no rendimento, não na força. Jovens crescem com minutos e boas atuações; quanto mais fortes e perto do potencial, mais difícil avançar. O valor acompanha a fase do atleta e do clube.</p></details></section><details class="box pad"><summary>Estatísticas da temporada</summary><div class="scroll"><table><thead><tr><th>Jogador</th><th>Camisa</th><th>Potencial</th><th>Jogos</th><th>Gols</th></tr></thead><tbody>'+season+'</tbody></table></div></details></div>';
 }
 
 function slots(f){const rows=f.split('-').map(Number),backs=rows[0];return [['GOL'],Array.from({length:backs},(_,i)=>backs>3&&(i===0||i===backs-1)?'LAT':'ZAG'),...rows.slice(1,-1).map(n=>Array(n).fill('MEI')),Array(rows.at(-1)).fill('ATA')]}
@@ -9180,7 +9246,7 @@ function overallEvolution(p){
  const chart='<svg viewBox="0 0 300 78" role="img" aria-label="Histórico de overall" class="overall-curve"><path d="M14 65 H286" stroke="currentColor" opacity=".2"/><polyline fill="none" stroke="#a6cf55" stroke-width="2.5" points="'+points.map((v,i)=>x(i)+','+y(v)).join(' ')+'"/>'+points.map((v,i)=>'<circle cx="'+x(i)+'" cy="'+y(v)+'" r="3" fill="#a6cf55"/><text x="'+x(i)+'" y="'+(y(v)-7)+'" text-anchor="middle" fill="currentColor" font-size="9">'+v+'</text>').join('')+'</svg>';
  return '<section class="overall-history"><h3>Evolução do overall</h3>'+xpBar+chart+'<div class="scroll"><table><thead><tr><th>Ano</th><th>Início</th><th>Final / atual</th><th>Variação</th></tr></thead><tbody>'+rows.slice().reverse().map(r=>{const d=r.final-r.initial;return '<tr><td>'+r.year+'</td><td>'+r.initial+'</td><td>'+r.final+'</td><td class="'+(d>0?'positive':d<0?'negative':'')+'">'+(d>0?'+':'')+d+'</td></tr>';}).join('')+'</tbody></table></div><small class="tiny">Histórico registrado na carreira; temporadas antigas podem não ter dados.</small></section>';
 }
-function arenaProfile(id){const p=player(id);if(!p)return;const c=p.contract,dialog=document.createElement('dialog');dialog.className='arena-profile';dialog.setAttribute('aria-label','Perfil de '+p.name);dialog.innerHTML='<div class="arena-profile-head">'+crest(mine())+'<div><div class="eyebrow">'+esc(posName[p.pos]||p.pos)+' · '+esc(playerAgeLabel(p))+'</div><h2>'+esc(p.name)+'</h2></div><button class="small" data-arena-close>Fechar</button></div><div class="arena-profile-stats">'+[['Força',p.overall],['Potencial',p.potential],['Condição',p.fitness+'%'],['Jogos',p.apps],['Gols',p.goals],['Média',Number.isFinite(p.form)?p.form.toFixed(1).replace('.',','):'—'],['Evolução no ano',((p.seasonGain??0)-(p.seasonLoss??0)>0?'+':'')+((p.seasonGain??0)-(p.seasonLoss??0))],['Evolução ano anterior',p.previousDevelopmentGain==null?'—':(p.previousDevelopmentGain>0?'+':'')+p.previousDevelopmentGain],['Minutos na temporada',Math.round(p.developmentMinutes??p.seasonMinutes??0)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+esc(v??'—')+'</b></div>').join('')+'</div><div class="info"><div><span>Valor de mercado</span><b>'+money(p.value)+'</b></div><div><span>Salário mensal</span><b>'+(c?money(c.monthlySalary):'—')+'</b></div>'+(c?.role?'<div><span>Papel prometido</span><b>'+esc(({prospect:'Promessa',squad:'Composição',important:'Importante',starter:'Titular absoluto'})[c.role]??c.role)+'</b></div>':'')+'<div><span>Contrato até</span><b>'+esc(c?.throughYear??'—')+'</b></div><div><span>Personalidade simulada</span><b>'+esc(personalityLabel(p))+'</b></div></div>'+overallEvolution(p)+playerStatusBadges(p)+'<div class="actions"><button class="small" data-open-contracts>Contratos</button><button class="small" data-nav="lineup">Escalação</button></div>';root.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();}
+function arenaProfile(id){const p=player(id);if(!p)return;const c=p.contract,dialog=document.createElement('dialog');dialog.className='arena-profile';dialog.setAttribute('aria-label','Perfil de '+p.name);dialog.innerHTML='<div class="arena-profile-head">'+crest(mine())+'<div><div class="eyebrow">'+esc(posName[p.pos]||p.pos)+' · '+esc(playerAgeLabel(p))+'</div><h2>'+esc(p.name)+'</h2></div><button class="small" data-arena-close>Fechar</button></div><div class="arena-profile-stats">'+[['Força',p.overall],['Potencial',p.potential],['Condição',p.fitness+'%'],['Jogos',p.apps],['Gols',p.goals],['Média',Number.isFinite(p.form)?p.form.toFixed(1).replace('.',','):'—'],['Evolução no ano',((p.seasonGain??0)-(p.seasonLoss??0)>0?'+':'')+((p.seasonGain??0)-(p.seasonLoss??0))],['Moral',moraleLabel(p)],['Última nota',noteValue(p.lastRating)]].map(([k,v])=>'<div><small>'+k+'</small><b>'+esc(v??'—')+'</b></div>').join('')+'</div><div class="info"><div><span>Valor de mercado</span><b>'+money(p.value)+'</b></div><div><span>Salário mensal</span><b>'+(c?money(c.monthlySalary):'—')+'</b></div>'+(c?.role?'<div><span>Papel prometido</span><b>'+esc(({prospect:'Promessa',squad:'Composição',important:'Importante',starter:'Titular absoluto'})[c.role]??c.role)+'</b></div>':'')+'<div><span>Contrato até</span><b>'+esc(c?.throughYear??'—')+'</b></div><div><span>Perfil no jogo</span><b>'+esc(personalityLabel(p))+'</b></div></div>'+overallEvolution(p)+playerStatusBadges(p)+'<div class="actions"><button class="small" data-open-contracts>Contratos</button><button class="small" data-nav="lineup">Escalação</button></div>';root.append(dialog);dialog.addEventListener('close',()=>dialog.remove(),{once:true});dialog.showModal();}
 function render(){
  if (globalThis.acrCloud) queueMicrotask(()=>globalThis.acrCloud?.reportStatus());
  if(g?.payments?.pending&&!live.match&&!['careers','choose'].includes(page)&&paymentPromptKey!==saveId+':'+g.payments.pending){paymentPromptKey=saveId+':'+g.payments.pending;page='finance';}
