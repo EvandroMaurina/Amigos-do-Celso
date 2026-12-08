@@ -1225,7 +1225,7 @@ function placementPrize(d,rank,total){
  return titlePrize[d]*placementPercent[rank-1]/100;
 }
 function awardCommercialPrize(g,rank,total){if(!commercialActive(g)||g.commercial.prize)return null;const amount=placementPrize(div(g),rank,total);const prize={rank,total,amount,division:div(g)};g.commercial.prize=prize;g.balance+=amount;return prize;}
-function commercialView(g){const next=renewal(g);if(!next&&!commercialActive(g))return null;const c=next??g.commercial;return {year:c.year,renewal:!!next,performance:c.performance,previous:c.previous,prize:c.prize,individualPrizes:clubIndividualPrizes(g),open:commercialOpen(g),deals:Object.fromEntries(kinds.map(k=>{const d=c.contracts[k];return [k,d?{name:d.name,mode:d.mode,total:d.total,received:sum(d.receipts.filter(r=>r.paid),r=>r.amount),automatic:d.automatic}:null]})),offers:Object.fromEntries(kinds.filter(k=>!c.contracts[k]).map(k=>[k,offers(g,k,c).map(({ceiling,...o})=>o)])),talks:c.talks};}
+function commercialView(g){const next=renewal(g);if(!next&&!commercialActive(g))return null;const c=next??g.commercial;return {year:c.year,renewal:!!next,performance:c.performance,previous:c.previous,prize:c.prize,individualPrizes:clubIndividualPrizes(g),open:commercialOpen(g),deals:Object.fromEntries(kinds.map(k=>{const d=c.contracts[k];const nextReceipt=d?.receipts.find(r=>!r.paid);return [k,d?{name:d.name,mode:d.mode,total:d.total,received:sum(d.receipts.filter(r=>r.paid),r=>r.amount),automatic:d.automatic,nextReceipt:nextReceipt?{date:monthDate(nextReceipt.month),amount:nextReceipt.amount}:null}:null]})),offers:Object.fromEntries(kinds.filter(k=>!c.contracts[k]).map(k=>[k,offers(g,k,c).map(({ceiling,...o})=>o)])),talks:c.talks};}
 function commercialReceipts(g){if(!commercialActive(g))return [];return kinds.flatMap(k=>g.commercial.contracts[k]?.receipts.filter(r=>!r.paid)??schedule(g.year,offers(g,k)[0].annual,'monthly').filter(r=>r.month>monthNo(simulationDate(g))).map(r=>({...r,estimated:true})));}
 
 return {commercialBase,prepareCommercialRenewal,enableCommercial,commercialActive,commercialOpen,commercialSummary,negotiateCommercial,settleCommercial,commercialMonthly,fixedCommercialIncome,placementPrize,awardCommercialPrize,commercialView,commercialReceipts};
@@ -2792,6 +2792,11 @@ function observeSquadEvents(g,roundPlayed){
   const fallback=concepts[pending.kind].options.find(o=>o.id===concepts[pending.kind].fallback);
   apply(g,state,pending,fallback,'expired',roundPlayed+1);
  }
+ if(state.active?.playerId&&concepts[state.active.kind]?.hold){
+  // The round engine serves one match of an event block at the final whistle.
+  // If the medical/legal case is still open, keep its player on hold until a decision.
+  const p=sourcePlayer(g,state.active);if(p)p.blocked=Math.max(p.blocked??0,1);
+ }
  if(state.active||!roundSlots(g).includes(roundPlayed))return null;
  if(Array.isArray(g.schedule)&&!g.schedule.some(m=>m.round>roundPlayed&&m.hg==null&&(m.home===g.clubId||m.away===g.clubId)))return null;
  const event=choose(g,state,roundPlayed);
@@ -2807,9 +2812,10 @@ function squadEventsView(g){
  const concept=valid?concepts[event.kind]:null;
  return {active:valid?{
    id:event.id,kind:event.kind,title:concept.title,text:concept.texts?.[event.variant??0]??concept.text,playerName:p?.name??null,simulated:true,
-   openedRound:event.openedRound,expiresRound:event.expiresRound,
+   openedRound:event.openedRound,expiresRound:event.expiresRound,holding:Boolean(concept.hold&&p),
    options:concept.options.filter(o=>o.variant===undefined||o.variant===event.variant).map(o=>({id:o.id,label:o.label,description:o.description,...financial(g,p,o)}))
-  }:null,history:(state?.history??[]).map(e=>({...e,title:concepts[e.kind]?.title??'Vestiário'}))};
+  }:null,history:(state?.history??[]).map(e=>({...e,title:concepts[e.kind]?.title??'Vestiário',
+   ...(e.option?{optionLabel:concepts[e.kind]?.options?.find(o=>o.id===e.option)?.label??null}:{})}))};
 }
 function decideSquadEvent(g,{eventId,option}={}){
  const state=currentState(g),event=state?.active;
@@ -3709,13 +3715,25 @@ function assessFinancialDistress(g){
  if(f.distressMonths>=6&&f.criticalMonths>=3){f.bankrupt=true;f.reason='Seis meses de inadimplência e três fechamentos sem capacidade financeira de recuperação.';}
  return {arrears,coverage,deficit,months:f.distressMonths,critical:f.criticalMonths,failed:f.bankrupt};
 }
+function refinanceQuotes(g,f){
+ if(!f.loans.length||f.bankrupt||balance(g)<0)return [];
+ const principal=f.loans.reduce((n,l)=>n+repayment(l).paid,0);
+ if(principal<=0)return [];
+ const c=monthlyCapacity(g,f,true);
+ return monthlyPlans.flatMap(months=>{
+  const annualRate=({baixo:12,moderado:17,alto:24}[c.risk])+({6:0,12:3,24:8,36:14}[months]);
+  const quote=monthlyQuote(principal,months,annualRate);
+  if(quote.installment>Math.max(c.monthlyAvailable,c.payment*.85)||quote.installment>=c.payment)return [];
+  return [{...quote,nextMonth:monthLabel(monthsOf(simulationDate(g))+1)}];
+ });
+}
 function bankView(g){
  if(!modernBank(g))return legacyBankView(g);
  const f=monthlyRead(g),c=monthlyCapacity(g,f),base=legacyBankView(g);
  const loans=f.loans.map(monthlySnapshot),now=monthsOf(simulationDate(g)),next=monthsOf(simulationDate({...g,round:g.round+1}));
  const payment=next>now?f.loans.reduce((n,l)=>n+Math.max(0,l.billed-l.paid)+(l.assessed<l.installmentCount&&l.nextMonth<=next?Math.min(l.installment,l.total-l.billed):0),0):0;
  const aggregate=loans.length?{remaining:c.debt,arrears:c.arrears,installment:c.payment,installmentsLeft:Math.max(...loans.map(l=>l.installmentsLeft))}:null;
- return {...base,model:'monthly',loan:aggregate,loans,offers:c.offers,risk:c.risk,creditScore:f.creditScore,...(f.creditHistory.length?{creditHistory:f.creditHistory.slice(-3)}:{}),creditLimit:c.creditLimit,availableCredit:Math.max(0,...c.offers.map(o=>o.principal)),forecastMonthly:c.monthsIncome,monthlyDebtService:c.payment,forecastAfterDebt:c.monthsIncome-c.payment,nextPayment:payment,projectedAfterDebt:base.forecastPerFixture-payment,liquidityReserve:c.buffer,reserveGap:Math.max(0,c.buffer-balance(g)),earlyPayoff:null,canRepayEarly:false,canRefinance:loans.length>0&&!f.bankrupt&&balance(g)>=0,warnings:[...(c.arrears?['Há parcelas mensais em atraso.']:[]),...(f.criticalMonths>=2?['Risco de falência: dívidas vencidas excedem o caixa e a capacidade de recuperação.']:[]),...base.warnings]};
+ return {...base,model:'monthly',loan:aggregate,loans,offers:c.offers,risk:c.risk,creditScore:f.creditScore,...(f.creditHistory.length?{creditHistory:f.creditHistory.slice(-3)}:{}),creditLimit:c.creditLimit,availableCredit:Math.max(0,...c.offers.map(o=>o.principal)),forecastMonthly:c.monthsIncome,monthlyDebtService:c.payment,forecastAfterDebt:c.monthsIncome-c.payment,nextPayment:payment,projectedAfterDebt:base.forecastPerFixture-payment,liquidityReserve:c.buffer,reserveGap:Math.max(0,c.buffer-balance(g)),earlyPayoff:null,canRepayEarly:false,canRefinance:loans.length>0&&!f.bankrupt&&balance(g)>=0,refinanceOffers:refinanceQuotes(g,f),warnings:[...(c.arrears?['Há parcelas mensais em atraso.']:[]),...(f.criticalMonths>=2?['Risco de falência: dívidas vencidas excedem o caixa e a capacidade de recuperação.']:[]),...base.warnings]};
 }
 function newMonthlyLoan(g,f,quote){
  const id='loan-'+(f.loanSerial=(f.loanSerial??0)+1);
@@ -3743,10 +3761,8 @@ function repayEarly(g,loanId){
 function refinance(g,months){
  if(!modernBank(g)||!monthlyPlans.includes(months))throw Error('Prazo inválido ou dívida legada.');
  const f=monthlyState(g);if(!f.loans.length||f.bankrupt||balance(g)<0)throw Error('Refinanciamento indisponível.');
- const principal=f.loans.reduce((n,l)=>n+repayment(l).paid,0);if(principal<=0)throw Error('Não há saldo a refinanciar.');
- const c=monthlyCapacity(g,f,true),annualRate=({baixo:12,moderado:17,alto:24}[c.risk])+({6:0,12:3,24:8,36:14}[months]);
- const quote=monthlyQuote(principal,months,annualRate);
- if(quote.installment>Math.max(c.monthlyAvailable,c.payment*.85)||quote.installment>=c.payment)throw Error('A renegociação deve reduzir a prestação e respeitar a capacidade de pagamento.');
+ const quote=refinanceQuotes(g,f).find(o=>o.installmentCount===months);
+ if(!quote)throw Error('A renegociação deve reduzir a prestação e respeitar a capacidade de pagamento.');
  f.loans=[];const l=newMonthlyLoan(g,f,quote);f.creditScore=clamp(f.creditScore-15,300,900);return monthlySnapshot(l);
 }
 // The calendar calls this at each month boundary, even in rounds without fixtures.
@@ -8727,8 +8743,17 @@ function monthlyBankPanel(bank){
  const plans=bank.offers||[],first=plans[0];
  const quote=first?'<form id="monthly-credit" class="bank-form"><label>Prazo<select name="plan" id="credit-plan">'+plans.map(o=>'<option value="'+esc(o.id)+'">'+o.installmentCount+' meses · '+o.annualRate+'% a.a.</option>').join('')+'</select></label><label>Valor (R$)'+moneyInput('amount',first.principal,'id="credit-amount" required')+'</label><div id="credit-preview" class="info"></div><button class="primary" '+(live.match?'disabled':'')+'>Contratar crédito</button></form>':'<p class="empty">Sem crédito adicional disponível.</p>';
  const debts=(bank.loans||[]).map(l=>'<article class="bank-offer"><div><b>'+money(l.remaining)+' a pagar</b><span>'+l.installmentCount+' meses · '+l.annualRate+'% a.a.</span><span>Próxima cobrança: '+esc(l.nextMonth)+'</span></div><div><b>'+money(l.installment)+'/mês</b><span>'+l.installmentsLeft+' parcelas a vencer</span>'+(l.arrears?'<span class="negative">Em atraso: '+money(l.arrears)+'</span>':'')+'</div><button class="small" data-bank-loan="'+esc(l.id)+'" '+(live.match||g.balance-l.payoff.paid<bank.liquidityReserve?'disabled':'')+'>Quitar · '+money(l.payoff.paid)+'</button></article>').join('');
- const refi=bank.canRefinance?'<details class="compact-help"><summary>Renegociar dívidas</summary><form id="monthly-refinance" class="bank-form"><label>Novo prazo<select name="months"><option value="12">12 meses</option><option value="24">24 meses</option><option value="36" selected>36 meses</option></select></label><p class="note">Consolida os saldos, sem novo dinheiro. Só aceita se reduzir a prestação. Pode aumentar o custo total.</p><button class="small" '+(live.match?'disabled':'')+'>Renegociar</button></form></details>':'';
+ const refiOffers=bank.refinanceOffers??[],refiQuote=refiOffers.at(-1);
+ const refi=bank.canRefinance?'<details class="compact-help"><summary>Renegociar dívidas</summary>'+(refiQuote?'<form id="monthly-refinance" class="bank-form"><label>Novo prazo<select name="months">'+refiOffers.map(o=>'<option value="'+o.installmentCount+'" '+(o===refiQuote?'selected':'')+'>'+o.installmentCount+' meses</option>').join('')+'</select></label><div class="info" data-refinance-preview>'+refinancePreview(bank,refiQuote)+'</div><p class="note">Consolida os saldos. Não entra dinheiro no caixa.</p><button class="small" '+(live.match?'disabled':'')+'>Renegociar</button></form>':'<p class="note">Não há proposta que reduza a prestação e respeite o limite do clube.</p>')+'</details>':'';
  return '<section class="box pad">'+head('Banco','<span class="counter">Risco '+esc(risk)+'</span>')+'<div class="info"><div><span>Crédito máximo contratável</span><b>'+money(bank.availableCredit)+'</b></div><div><span>Pontuação de crédito</span><b>'+bank.creditScore+'/900</b></div><div><span>Compromisso mensal</span><b>'+money(bank.monthlyDebtService)+'</b></div><div><span>Resultado mensal projetado</span><b>'+money(bank.forecastAfterDebt)+'</b></div></div>'+(bank.failed?'':quote+debts+refi)+(bank.creditHistory?.length?'<details class="compact-help"><summary>Histórico recente</summary>'+bank.creditHistory.map(h=>'<div class="statline"><span>'+esc(h.month)+'</span><b>'+money(h.paid)+' / '+money(h.due)+'</b></div>').join('')+'</details>':'')+(bank.warnings||[]).map(t=>'<p class="note">'+esc(t)+'</p>').join('')+'<details class="compact-help"><summary>Como o banco calcula o crédito</summary><p class="note">Caixa, receitas, elenco, dívidas e histórico definem o crédito. É possível assumir risco com patrimônio suficiente. Juros compostos mensais; até quatro contratos.</p></details></section>';
+}
+function refinancePreview(bank,quote){
+ const remaining=bank.loan?.remaining??0,delta=quote.total-remaining;
+ return '<div><span>Prestação atual → nova</span><b>'+money(bank.monthlyDebtService)+' → '+money(quote.installment)+'</b></div><div><span>Saldo atual → novo total</span><b>'+money(remaining)+' → '+money(quote.total)+'</b></div><div><span>'+(delta>0?'Custo adicional':delta<0?'Economia total':'Diferença no total')+'</span><b class="'+(delta>0?'negative':'')+'">'+money(Math.abs(delta))+'</b></div><div><span>Primeira cobrança</span><b>'+esc(fmtDate(quote.nextMonth+'-01'))+'</b></div>';
+}
+function refreshRefinancePreview(form){
+ const quote=g.bank?.refinanceOffers?.find(o=>o.installmentCount===Number(form.elements.months.value)),box=form.querySelector('[data-refinance-preview]');
+ if(quote&&box)box.innerHTML=refinancePreview(g.bank,quote);
 }
 function refreshCreditQuote(reset=false){
  const sel=document.getElementById('credit-plan'),input=document.getElementById('credit-amount'),preview=document.getElementById('credit-preview');
@@ -8774,9 +8799,11 @@ function stadiumExpansionPanel(){
  const offers=stadiumOffers(),selected=offers.find(o=>o.seats===expansionSeats)??offers[0];
  const options=offers.map(o=>'<option value="'+o.seats+'" '+(o.seats===selected?.seats?'selected':'')+'>+'+fmt(o.seats)+' lugares</option>').join('');
  const disabled=selected?expansionBlock(selected):"";
- return '<section class="box pad">'+head('Ampliação do estádio')+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce a cada ampliação. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
+ const next=g.stadiumTicket??g.stadiumNext,occupancy=next?.atHome&&next.capacity>0&&Number.isFinite(next.expectedAttendance)?Math.round(100*next.expectedAttendance/next.capacity):null;
+ const demand=occupancy==null?'':'<p class="note">Ocupação estimada no próximo jogo em casa: <b>'+occupancy+'%</b>. '+(occupancy<75?'Ainda há lugares livres: aumentar a capacidade não garante retorno.':'A previsão vale só para este jogo, não para a temporada.')+'</p>';
+ return '<section class="box pad">'+head('Ampliação do estádio')+demand+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce a cada ampliação. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
 }
-function updateStadiumExpansion(){const form=document.getElementById('stadium-expand-form');if(!form)return;const o=stadiumOffers().find(x=>x.seats===Number(form.elements.seats.value));if(!o)return;const after=g.balance-o.cost;form.querySelector('#stadium-expansion-quote').innerHTML='<div><span>Nova capacidade</span><b>'+fmt(o.capacity)+'</b></div><div><span>Investimento</span><b>'+money(o.cost)+'</b></div><div><span>Custo médio por lugar</span><b>'+money(o.cost/o.seats)+'</b></div><div><span>Manutenção adicional/mês</span><b>'+money(o.maintenance)+'</b></div><div><span>Caixa após investir</span><b class="'+(after<0?'negative':'')+'">'+money(after)+'</b></div>';const blocked=expansionBlock(o),confirmed=expansionConfirmation===expansionKey(o);const btn=form.querySelector('button[type="submit"]');btn.disabled=!!(busy||blocked);btn.textContent=confirmed?"Confirmar investimento":"Ampliar estádio";form.querySelector("[data-stadium-cancel]").hidden=!confirmed;form.querySelector("#stadium-expansion-status").textContent=blocked||(confirmed?"Confirme o investimento à vista de "+money(o.cost)+". A ampliação é permanente.":"");}
+function updateStadiumExpansion(){const form=document.getElementById('stadium-expand-form');if(!form)return;const o=stadiumOffers().find(x=>x.seats===Number(form.elements.seats.value));if(!o)return;const after=g.balance-o.cost;form.querySelector('#stadium-expansion-quote').innerHTML='<div><span>Nova capacidade</span><b>'+fmt(o.capacity)+'</b></div><div><span>Investimento</span><b>'+money(o.cost)+'</b></div><div><span>Custo médio por lugar</span><b>'+money(o.cost/o.seats)+'</b></div><div><span>Manutenção adicional/mês</span><b>'+money(o.maintenance)+'</b></div><div><span>Caixa após investir</span><b class="'+(after<0?'negative':'')+'">'+money(after)+'</b></div>';const blocked=expansionBlock(o),confirmed=expansionConfirmation===expansionKey(o);const btn=form.querySelector('button[type="submit"]');btn.disabled=!!(busy||blocked);btn.textContent=confirmed?"Confirmar investimento":"Ampliar estádio";form.querySelector("[data-stadium-cancel]").hidden=!confirmed;const reserve=Number(g.bank?.liquidityReserve)||0;const warning=after<reserve&&after>=0?"O caixa ficará abaixo da reserva recomendada em "+money(reserve-after)+".":"";form.querySelector("#stadium-expansion-status").textContent=blocked||(confirmed?"Confirme o investimento à vista de "+money(o.cost)+". A ampliação é permanente. "+warning:warning);}
 function payrollPanel(pay){
  if(!pay)return '';
  const last=pay.lastSettlement;
@@ -8822,9 +8849,17 @@ function commercialPanel(){
  const modeLabel={cash:'À vista',semi:'Semestral',monthly:'Mensal'},names={sponsor:'Patrocínio',broadcast:'Direitos de transmissão'},factors={cash:.84,semi:.93,monthly:1};
  const cards=['sponsor','broadcast'].map(kind=>{const d=c.deals[kind],t=c.talks[kind],offers=c.offers[kind]??[];
  const chosen=offers.find(o=>o.id===t?.offerId)??offers[0];const selectedMode=t?.mode??'monthly',quote=chosen?Math.round(chosen.annual*chosen.terms[selectedMode]):0;
- const active=d?'<div class="info"><div><span>'+esc(d.name)+' · '+modeLabel[d.mode]+'</span><b>'+money(d.total)+'</b></div><div><span>Recebido</span><b>'+money(d.received)+'</b></div><div><span>A receber</span><b>'+money(d.total-d.received)+'</b></div></div>':c.open&&offers.length?'<form class="commercial-form" data-kind="'+kind+'"><label>Proposta<select name="offerId">'+offers.map(o=>'<option value="'+esc(o.id)+'" data-annual="'+o.annual+'" data-cash="'+o.terms.cash+'" data-semi="'+o.terms.semi+'" '+(t?.offerId===o.id?'selected':'')+'>'+esc(o.name)+'</option>').join('')+'</select></label><label>Recebimento<select name="mode">'+Object.entries(modeLabel).map(([k,n])=>'<option value="'+k+'" '+((t?.mode??'monthly')===k?'selected':'')+'>'+n+'</option>').join('')+'</select></label><div class="statline"><span>Oferta total</span><b data-commercial-quote>'+money(quote)+'</b></div><label>Valor solicitado (R$)'+moneyInput('requested',t?.amount??quote,'required')+'</label><small class="muted" data-commercial-pay>'+commercialPaymentLabel(t?.amount??quote,selectedMode)+'</small>'+(t?'<small class="muted">Contraproposta: '+money(t.amount)+'</small>':'')+'<button class="primary" type="submit">'+(t?'Responder proposta':'Negociar')+'</button></form>':'<p class="muted">Renovação no encerramento da temporada.</p>';
+ const active=d?'<div class="info"><div><span>'+esc(d.name)+' · '+modeLabel[d.mode]+'</span><b>'+money(d.total)+'</b></div><div><span>Recebido</span><b>'+money(d.received)+'</b></div><div><span>A receber</span><b>'+money(d.total-d.received)+'</b></div>'+(d.nextReceipt?'<div><span>Próximo crédito · '+esc(fmtDate(d.nextReceipt.date))+'</span><b>'+money(d.nextReceipt.amount)+'</b></div>':'')+'</div>':c.open&&offers.length?'<form class="commercial-form" data-kind="'+kind+'"><label>Proposta<select name="offerId">'+offers.map(o=>'<option value="'+esc(o.id)+'" data-annual="'+o.annual+'" data-cash="'+o.terms.cash+'" data-semi="'+o.terms.semi+'" '+(t?.offerId===o.id?'selected':'')+'>'+esc(o.name)+'</option>').join('')+'</select></label><label>Recebimento<select name="mode">'+Object.entries(modeLabel).map(([k,n])=>'<option value="'+k+'" '+((t?.mode??'monthly')===k?'selected':'')+'>'+n+'</option>').join('')+'</select></label><div class="statline"><span>Oferta total</span><b data-commercial-quote>'+money(quote)+'</b></div><label>Valor solicitado (R$)'+moneyInput('requested',t?.amount??quote,'required')+'</label><small class="muted" data-commercial-pay>'+commercialPaymentLabel(t?.amount??quote,selectedMode)+'</small>'+(t?'<small class="muted">Contraproposta: '+money(t.amount)+'</small>':'')+'<button class="primary" type="submit">'+(t?'Responder proposta':'Negociar')+'</button></form>':'<p class="muted">Renovação no encerramento da temporada.</p>';
  return '<section class="box pad">'+head(names[kind])+active+'</section>';}).join('');
- return '<section class="commercial-area">'+head((c.renewal?'Renovação para ':'Contratos comerciais · ')+c.year)+(c.renewal?'<p class="note">As ofertas consideram a campanha e a divisão da próxima temporada. Recebimentos começam em janeiro; os contratos vigentes continuam separados.</p>':'')+'<p class="tiny muted">Fator de desempenho: '+Math.round(c.performance*100)+'% da referência da divisão.</p>'+(c.open&&Object.values(c.deals).some(d=>!d)?'<p class="muted tiny">Negocie até o fim de janeiro. Sem escolha, será adotada a proposta mensal padrão.</p>':'')+'<div class="dashboard">'+cards+'</div>'+(c.prize||c.previous?.prize?'<div class="statline"><span>Premiação '+(c.prize?c.year:c.previous.year)+'</span><b>'+money((c.prize??c.previous.prize).amount)+'</b></div>':'')+'</section>';
+ return '<section class="commercial-area">'+head((c.renewal?'Renovação para ':'Contratos comerciais · ')+c.year)+(c.renewal?'<p class="note">As ofertas consideram a campanha e a divisão da próxima temporada. À vista ou semestral começam em janeiro; mensal começa em fevereiro. Nada é creditado nesta temporada.</p>':'')+'<p class="tiny muted">Fator de desempenho: '+Math.round(c.performance*100)+'% da referência da divisão.</p>'+(c.open&&Object.values(c.deals).some(d=>!d)?'<p class="muted tiny">Negocie até o fim de janeiro. Sem escolha, será adotada a proposta mensal padrão.</p>':'')+'<div class="dashboard">'+cards+'</div>'+(c.prize||c.previous?.prize?'<div class="statline"><span>Premiação '+(c.prize?c.year:c.previous.year)+'</span><b>'+money((c.prize??c.previous.prize).amount)+'</b></div>':'')+'</section>';
+}
+function commercialConfirmation(receipt){
+ if(receipt?.status==='countered')return 'Contraproposta: '+money(receipt.amount)+'. Nenhum crédito ainda.';
+ if(receipt?.status!=='accepted')return 'Confira o status em Finanças → Receitas.';
+ const rows=receipt.receipts??[],received=rows.filter(x=>x.paid).reduce((sum,x)=>sum+x.amount,0);
+ const next=rows.find(x=>!x.paid),month=next?String(next.month%12+1).padStart(2,'0')+'/'+Math.floor(next.month/12):'';
+ const upcoming=next?'Próximo crédito: '+money(next.amount)+' em '+month+'.':'';
+ return received?'Entraram '+money(received)+' no caixa.'+(upcoming?' '+upcoming:''):'Contrato assinado. '+(upcoming||'Confira o crédito em Receitas.');
 }
 function commercialPaymentLabel(total,mode){return mode==='cash'?(g.commercial?.renewal?'Recebimento em janeiro: ':'Recebimento imediato: ')+money(total):mode==='semi'?'2 parcelas de aproximadamente '+money(Math.ceil(total/2))+(g.commercial?.renewal?' · janeiro e julho':' · assinatura e julho'):'12 parcelas de aproximadamente '+money(Math.ceil(total/12))+' · fevereiro a janeiro';}
 function refreshCommercialQuote(form){const annual=Number(form.elements.offerId.selectedOptions[0]?.dataset.annual)||0,mode=form.elements.mode.value,factor=mode==='monthly'?1:Number(form.elements.offerId.selectedOptions[0]?.dataset[mode])||1,value=Math.round(annual*factor);form.querySelector('[data-commercial-quote]').textContent=money(value);form.elements.requested.value=formatMoneyInput(value);commercialPaymentPreview(form);}
@@ -9070,7 +9105,7 @@ function vestuarioPage(){
  const active='<section class="box pad">'+head('Situação atual')+(event?
  '<article class="event-brief"><h3>'+esc(event.title)+'</h3>'+
  (event.playerName?'<p><b>'+esc(event.playerName)+'</b> · situação do jogo</p>':'')+
- '<p>'+esc(event.text)+'</p><p class="note">Decida até a rodada '+esc(event.expiresRound)+'. Se não decidir, a comissão toma a decisão padrão.</p>'+
+ '<p>'+esc(event.text)+'</p>'+(event.holding?'<p class="note">O atleta está fora da escalação enquanto a situação estiver pendente.</p>':'')+'<p class="note">Decida até a rodada '+esc(event.expiresRound)+'. Se não decidir, a comissão toma a decisão padrão.</p>'+
  (optionsDisabled?'<p class="note">As opções ficam disponíveis fora da partida e com o clube ativo.</p>':'')+
  '<div class="event-options">'+event.options.map(o=>'<article><div><b>'+esc(o.label)+'</b><p>'+esc(o.description)+(o.cost?' · Custo: '+money(o.cost):o.fine?' · Multa: '+money(o.fine):'')+'</p></div>'+
  '<button class="small" data-event-id="'+esc(event.id)+'" data-event-option="'+esc(o.id)+'" '+(o.disabled||optionsDisabled?'disabled':'')+'>Escolher</button></article>').join('')+'</div></article>':
@@ -9080,7 +9115,7 @@ function vestuarioPage(){
  '<p class="note">O efeito no rendimento individual vai de −30% a +20%, sem alterar a força permanente do atleta. Resultados recentes, atuação, minutos e decisões do vestiário influenciam a moral.</p>'+
  '<div class="scroll"><table><thead><tr><th>Jogador</th><th>Posição</th><th>Moral / efeito</th></tr></thead><tbody>'+
  g.roster.slice().sort(byPosition).map(p=>'<tr><td>'+esc(p.name)+'</td><td>'+esc(p.pos)+'</td><td>'+moraleBadge(p)+'</td></tr>').join('')+'</tbody></table></div></section>'+
- (log.length?'<section class="box pad">'+head('Ocorrências anteriores')+log.map(e=>'<div class="statline"><span>'+esc(e.title)+(e.note?'<small class="tiny">'+esc(e.note)+'</small>':'')+'</span><b>Rodada '+esc(e.resolvedRound)+' · '+(e.status==='expired'?'Comissão decidiu':e.status==='unavailable'?'Atleta indisponível':'Resolvida')+'</b></div>').join('')+'</section>':'')+'</div>';
+ (log.length?'<section class="box pad">'+head('Ocorrências anteriores')+log.map(e=>'<div class="statline"><span>'+esc(e.title)+(e.optionLabel?'<small class="tiny">'+esc(e.optionLabel)+'</small>':'')+(e.note?'<small class="tiny">'+esc(e.note)+'</small>':'')+(e.financial?'<small class="tiny">Caixa: '+(e.financial>0?'+':'−')+money(Math.abs(e.financial))+'</small>':'')+'</span><b>Rodada '+esc(e.resolvedRound)+' · '+(e.status==='expired'?'Comissão decidiu':e.status==='unavailable'?'Atleta indisponível':'Resolvida')+'</b></div>').join('')+'</section>':'')+'</div>';
 }
 async function settleVestiario(eventId,option){
  if(busy||live.match||g.vestiario?.active?.id!==eventId)return;
@@ -9655,7 +9690,7 @@ function returnAfterMatch(){
 }
 function rebuildClubs(){document.querySelector('#clubs').innerHTML=clubCards();document.querySelector('#profile').innerHTML=profile()}
 async function mutate(path,data,success){if(busy)return;busy=true;root.querySelectorAll('[data-act="advance"],[data-act="start"],[data-act="lineup"]').forEach(el=>el.disabled=true);try{const before=g;const result=await api(path,data);g=result.game??result;success(result);checkTransferChange(before,g)}catch(e){notify(e.message)}finally{busy=false;render()}}
-root.addEventListener('change',e=>{if(e.target.form?.matches('.commercial-form')&&['offerId','mode'].includes(e.target.name))refreshCommercialQuote(e.target.form);});
+root.addEventListener('change',e=>{if(e.target.form?.matches('.commercial-form')&&['offerId','mode'].includes(e.target.name))refreshCommercialQuote(e.target.form);if(e.target.form?.id==='monthly-refinance'&&e.target.name==='months')refreshRefinancePreview(e.target.form);});
 root.addEventListener('input',e=>{if(e.target.dataset.money!=null){syncMoneyField(e.target);if(e.target.form?.id==='ticket-price-form')updateTicketEstimate();if(e.target.form?.id==='club-payment-form')paymentPreview();if(e.target.id==='credit-amount')refreshCreditQuote();if(e.target.form?.matches('.commercial-form')&&e.target.name==='requested')commercialPaymentPreview(e.target.form);return;}if(e.target.form?.matches('.commercial-form')&&e.target.name==='requested'){commercialPaymentPreview(e.target.form);return;}if(e.target.form?.id==='club-payment-form'){paymentPreview();return;}if(e.target.id==='arena-roster-search'){arenaRosterSearch=e.target.value;const pos=e.target.selectionStart;render();const input=document.getElementById('arena-roster-search');input?.focus({preventScroll:true});try{input?.setSelectionRange(pos,pos)}catch{}return;}if(['browse-club-search','browse-player-search','browse-global-search'].includes(e.target.id)&&browseControl(e.target))return;if(['new-coach-name','invite-coach-name','edit-coach-name'].includes(e.target.id)){e.target.setCustomValidity('');if(e.target.id!=='edit-coach-name')coachNameDraft=e.target.value;}if(e.target.id==='league-code'){
   leagueInvite=e.target.value.trim().toUpperCase();inviteInfo=null;inviteError='';inviteLoading=false;inviteRequest++;
   const nameField=document.querySelector('#invite-coach-name');nameField?.closest('.coach-name-field')?.remove();
@@ -9810,7 +9845,7 @@ root.addEventListener('click',async e=>{
  }});
 root.addEventListener('submit',async e=>{
  const form=e.target;
- if(form.matches('.commercial-form')){e.preventDefault();const v=new FormData(form);await mutate('finance/commercial',{kind:form.dataset.kind,offerId:v.get('offerId'),mode:v.get('mode'),requested:readMoneyValue(v.get('requested'))},r=>notify(r.receipt?.status==='countered'?'Contraproposta: '+money(r.receipt.amount):'Contrato comercial assinado.'));return;}
+ if(form.matches('.commercial-form')){e.preventDefault();const v=new FormData(form);await mutate('finance/commercial',{kind:form.dataset.kind,offerId:v.get('offerId'),mode:v.get('mode'),requested:readMoneyValue(v.get('requested'))},r=>notify(commercialConfirmation(r.receipt)));return;}
  if(form.id==='club-payment-form'){e.preventDefault();await submitPayments(form);return;}
  if(form.matches('.claim-plan')){e.preventDefault();await mutate('finance/claim',{claimId:form.dataset.claimId,months:Number(new FormData(form).get('months'))},()=>notify('Parcelamento registrado.'));return;}
  if(!['stadium-expand-form','ticket-price-form','monthly-credit','monthly-refinance','coach-name','league-join','market-join','market-list','live-sub-form','live-formation-form','desk-counter','desk-academy','desk-release','desk-terminate','desk-list','desk-contract','renew-contract','market-contract','peer-offer','peer-counter'].includes(form.id))return;
@@ -9841,7 +9876,7 @@ root.addEventListener('submit',async e=>{
  if(form.id==='stadium-expand-form'){const seats=Number(form.elements.seats.value),o=stadiumOffers().find(x=>x.seats===seats);if(!o||expansionBlock(o))return;if(expansionConfirmation!==expansionKey(o)){expansionConfirmation=expansionKey(o);updateStadiumExpansion();return;}expansionConfirmation='';await financePost('stadium-expand',{seats});return;}
  if(form.id==='ticket-price-form'){await financePost('tickets',{price:readMoneyValue(new FormData(form).get('price'))});return;}
  if(form.id==='monthly-credit'){const v=new FormData(form);await financePost('borrow',{offerId:v.get('plan'),amount:readMoneyValue(v.get('amount'))});return;}
- if(form.id==='monthly-refinance'){const v=new FormData(form);if(await gameConfirm('Consolidar a dívida no novo prazo, sem receber dinheiro adicional?'))await financePost('refinance',{months:Number(v.get('months'))});return;}
+ if(form.id==='monthly-refinance'){const months=Number(new FormData(form).get('months')),q=g.bank?.refinanceOffers?.find(o=>o.installmentCount===months);if(!q)return notify('Proposta de renegociação indisponível.');if(await gameConfirm('Renegociar por '+months+' meses? Nova parcela de '+money(q.installment)+', total de '+money(q.total)+'. Não entra dinheiro no caixa.'))await financePost('refinance',{months});return;}
  if(form.id==='live-formation-form'){
   if(busy||liveTicking||livePlaying||!continuous())return;
   const formation=new FormData(form).get('formation');
