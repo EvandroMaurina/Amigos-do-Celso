@@ -448,6 +448,7 @@ body.open .arena-shell .shade{z-index:100;pointer-events:auto}
 .xp-panel{display:grid;gap:7px;padding:10px 0 12px}.xp-panel .row{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}.xp-panel progress{width:100%;height:12px;accent-color:#a6cf55}.xp-panel small{color:var(--sub)}
 
 
+.contract-bulk .actions{margin-top:12px}.contract-bulk .statline b,.contract-request b{overflow-wrap:anywhere}.contract-request{padding:12px 0;border-top:1px solid var(--border)}.contract-request:last-child{padding-bottom:0}.contract-request .note{margin:6px 0 10px}.salary-request-form .field-label{max-width:19rem}.salary-request-form .actions{margin-top:6px}
 .sale-summary{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,15rem);gap:12px;align-items:center;margin:10px 0 14px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--panel2)}
 .sale-identity{min-width:0;overflow-wrap:anywhere}.sale-identity strong,.sale-identity small{display:block}.sale-identity small,.sale-key-stats dt{color:var(--sub);font-size:.8rem;line-height:1.35}.sale-identity small{margin-top:4px}
 .sale-key-stats{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:10px;margin:0}.sale-key-stats>div{min-width:0;padding-inline-start:9px;border-inline-start:1px solid var(--border)}.sale-key-stats dd{margin:3px 0 0;font-weight:750;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}.sale-overall dd{font-size:1.22rem;line-height:1.1}
@@ -2553,13 +2554,17 @@ function europeanMarketValue(p){
  const form=clamp(1+((p.form??6.5)-6.5)*.055*clamp(Math.max(p.developmentMinutes??0,p.seasonMinutes??0)/900,0,1),.85,1.15);
  return base*6.16e6*ageFactor*upside*position*form*(p.originLeague==='ENG'?1.12:1)*(p.euroValueVersion===2?(p.marketScale??1):1);
 }
-function marketValue(p){
+function intrinsicMarketValue(p){
   // Club form changes today's quote, not the historical benchmark or the player's ability.
   const club=1+clamp(Number.isFinite(p.marketClubTrend)?p.marketClubTrend:0,-.085,.115);
   if(['ENG','ESP','GER','ITA','FRA'].includes(p.originLeague))return Math.max(10000,Math.round(europeanMarketValue(p)*club/1000)*1000);
   let price=unscaledValue(p)*(p.marketScale??1);
   if(p.reference)price=p.reference.valueBRL*unscaledValue(p)/unscaledValue(p.reference)*(p.marketScale??1);
   return Math.max(10000,Math.round(price*club/1000)*1000);
+}
+function marketValue(p){
+ const value=intrinsicMarketValue(p),pressure=p.contractExitDiscount;
+ return Number.isFinite(pressure)&&pressure>0?Math.max(1,Math.round(value*(1-clamp(pressure,0,.60)))):value;
 }
 function calibrateSquad(roster,club,year,startYear=year,rosterVersion=2){
   const historical=startYear===2026?players2026:players2024;
@@ -2785,6 +2790,45 @@ function tick(date){
 }
 const dateFor=(g,date)=>date??simulationDate(g);
 function stable(id){let n=2166136261;for(const c of String(id))n=Math.imul(n^c.charCodeAt(0),16777619);return ((n^(n>>>16))>>>0)/4294967296;}
+// The cap is also the default length for an automatic renewal.
+function renewalYears(age){
+ const a=finite(age,25);
+ return a<25?5:a<=28?4:a<=30?3:a<=33?2:1;
+}
+function seasonMerit(form,minutes){
+ const usage=clamp(minutes/1800,0,1);
+ return clamp((form-6.5)/1.35,-1,1)*usage*.8+(usage-.55)*.32;
+}
+function recordContractSeason(player,year){
+ const c=player?.contract;
+ if(!c||!Number.isInteger(year)||year<(c.signedYear??year))return;
+ const start=c.signedYear===year?finite(c.signedSeasonMinutes,0):0;
+ const minutes=Math.max(0,finite(player.seasonMinutes,finite(player.apps,0)*65)-start);
+ const entry={year,minutes,form:clamp(finite(player.form,6.5),1,10)};
+ c.performanceHistory=[...(Array.isArray(c.performanceHistory)?c.performanceHistory:[]).filter(x=>x.year<year).slice(-4),entry];
+}
+function performanceSalary(player,year,marketOpening){
+ const c=player.contract,current=finite(c?.monthlySalary,0);
+ if(!current)return marketOpening;
+ const history=(Array.isArray(c.performanceHistory)?c.performanceHistory:[]).filter(s=>Number.isInteger(s.year)&&s.year<=year&&s.year>=(c.signedYear??year-5));
+ if(!history.length&&c.signedYear<year&&Number.isFinite(player.previousForm)){
+  history.push({year:year-1,form:player.previousForm,minutes:finite(player.previousSeasonMinutes,finite(player.previousApps,0)*65)});
+ }
+ const start=c.signedYear===year?finite(c.signedSeasonMinutes,0):0;
+ const minutes=Math.max(0,finite(player.seasonMinutes,finite(player.apps,0)*65)-start);
+ const currentSample={year,form:finite(player.form,6.5),minutes};
+ if(!history.some(s=>s.year===year))history.push(currentSample);
+ history.sort((a,b)=>a.year-b.year);
+ const last=history.at(-1),earlier=history.slice(0,-1);
+ const lastMerit=seasonMerit(finite(last.form,6.5),finite(last.minutes,0));
+ const earlyMerit=earlier.length?earlier.reduce((sum,x)=>sum+seasonMerit(finite(x.form,6.5),finite(x.minutes,0)),0)/earlier.length:lastMerit;
+ // Early renewal gives the new season influence as the sample grows, but not based on one good match.
+ const weight=earlier.length&&last===currentSample ? .40+.30*clamp(minutes/1000,0,1) : .70;
+ const seasonScore=weight*lastMerit+(1-weight)*earlyMerit;
+ const growth=clamp(finite(player.overall,0)-finite(c.signedOverall,finite(player.overall,0)),-12,15);
+ const marketSignal=clamp(marketOpening/current-1,-.7,1);
+ return current*clamp(1+growth*.019+seasonScore*.20+marketSignal*.14,.84,1.53);
+}
 function contractTerms(player,division,{year=2026,agreedFee=0,renewal=false}={}){
  const [base,anchor,_income,valueAnchor]=tier[division]??tier.D;
  const age=clamp(finite(player.age,25),15,45),overall=clamp(finite(player.overall,anchor),20,99);
@@ -2801,14 +2845,12 @@ function contractTerms(player,division,{year=2026,agreedFee=0,renewal=false}={})
  const feeSignal=clamp(Math.log10(Math.max(1,finite(agreedFee,0)/value))*.12,0,.12);
  const roleFactor=player.emergencyReserve?.48:1;
  const merit=1+recent*(.045+.11*usage)+promise*(age<=24?.08:.016)+feeSignal;
- const existing=renewal?finite(player.contract?.monthlySalary,0):0;
- const growth=clamp(overall-finite(player.contract?.signedOverall,overall),0,15);
- const raise=renewal?1+growth*.025+Math.max(0,recent)*usage*.10:1;
  const foreignPremium=Object.hasOwn(tier,player.originLeague)&&!Object.hasOwn({ENG:1,ESP:1,GER:1,ITA:1,FRA:1},division)&&!renewal?clamp(1.6+(overall-65)*.12,1.4,4.8):1;
- const openingSalary=safe(clamp(Math.max(current*merit*roleFactor*valuationFactor*foreignPremium,existing*(growth>0||recent>0&&usage>=.5?raise:.94)),base*.24,base*4.25*foreignPremium));
+ const marketOpening=clamp(current*merit*roleFactor*valuationFactor*foreignPremium,base*.24,base*4.25*foreignPremium);
+ const openingSalary=safe(renewal?performanceSalary(player,year,marketOpening):marketOpening);
  const flex=clamp(.15-.038*usage*Math.max(0,recent)-.045*promise*(age<=25?1:0),.06,.16);
  const minimumSalary=safe(openingSalary*(1-flex)),maximumSalary=safe(openingSalary*1.34);
- const openingYears=age<=22?4:age<=28?3:age<=34?2:1,maxYears=age<=23?5:age<=29?4:age<=34?3:2;
+ const openingYears=renewal?renewalYears(age):age<=22?4:age<=28?3:age<=34?2:1,maxYears=renewal?openingYears:age<=23?5:age<=29?4:age<=34?3:2;
  return {openingSalary,minimumSalary,maximumSalary,openingYears,minYears:1,maxYears};
 }
 function evaluateContractOffer(terms,{salary,years}={},attempt=0){
@@ -2828,7 +2870,7 @@ function signContract(player,{salary,years,role},year){
  year=yearOf(year);
  if(!player||!Number.isSafeInteger(salary)||salary<1||!Number.isInteger(years)||years<1||years>5||!Number.isInteger(year)||year<2024||year>9994)throw Error('Condições de contrato inválidas.');
  if(role)delete player.roleUsage;
- return player.contract={monthlySalary:salary,years,signedYear:year,signedOverall:player.overall,throughYear:year+years-1,...(role?{role}: {})};
+ return player.contract={monthlySalary:salary,years,signedYear:year,signedOverall:player.overall,...(player.seasonMinutes>0?{signedSeasonMinutes:player.seasonMinutes}:{}),throughYear:year+years-1,...(role?{role}: {})};
 }
 function hasContract(p){const c=p.contract;return Number.isSafeInteger(c?.monthlySalary)&&c.monthlySalary>0&&Number.isInteger(c.throughYear);}
 function defaultAgreement(p,d,y){const t=contractTerms(p,d,{year:y});return {salary:safe(t.openingSalary*.94),years:Math.min(t.maxYears,2+Math.floor(stable(p.id)*2))};}
@@ -2881,13 +2923,20 @@ function resolveExpiredContracts(g,year=g.year){
  const d=divFor(g),departed=[],renewed=[],deadline=yearOf(year);
  if(!Number.isInteger(deadline))throw Error('Ano de renovação inválido.');
  const usefulness=p=>p.overall+.48*(p.form??6.5)+Math.min(5,(p.seasonMinutes??0)/360);
- const candidates=(g.roster??[]).filter(p=>hasContract(p)&&p.contract.throughYear<deadline).sort((a,b)=>usefulness(a)-usefulness(b)||String(a.id).localeCompare(String(b.id)));
+ const wantsOut=p=>Boolean(g.playerDiscontent?.players?.[p.id]?.exit);
+ const candidates=(g.roster??[]).filter(p=>hasContract(p)&&p.contract.throughYear<deadline).sort((a,b)=>Number(wantsOut(b))-Number(wantsOut(a))||usefulness(a)-usefulness(b)||String(a.id).localeCompare(String(b.id)));
  for(const p of candidates){
   const after=g.roster.filter(x=>x!==p);
-  const release=!p.transferHold&&departed.length<3&&after.length>=19&&after.filter(x=>x.pos==='GOL').length>=2&&after.filter(x=>x.pos!=='GOL').length>=14;
-  if(release){g.roster=after;departed.push({id:p.id,name:p.name});const free={...p,availableYear:deadline};delete free.contract;(g.freePool??=[]).push(free);g.freePool=g.freePool.slice(-40);}
+  const release=!p.transferHold&&(wantsOut(p)||(departed.length<3&&after.length>=19&&after.filter(x=>x.pos==='GOL').length>=2&&after.filter(x=>x.pos!=='GOL').length>=14));
+  if(release){
+   g.roster=after;departed.push({id:p.id,name:p.name});
+   const free={...p,availableYear:deadline};
+   delete free.contract;delete free.contractExitDiscount;
+   if(g.playerDiscontent?.players)delete g.playerDiscontent.players[p.id];
+   (g.freePool??=[]).push(free);g.freePool=g.freePool.slice(-40);
+  }
   else{
-   const terms=contractTerms(p,d,{year:deadline,renewal:true});
+   const terms=contractTerms(p,d,{year:deadline-1,renewal:true});
    const contract=signContract(p,{salary:terms.openingSalary,years:1},deadline);
    renewed.push({id:p.id,name:p.name,...contract});
   }
@@ -2909,7 +2958,7 @@ function recoveryAgreement(g,playerId){
  return {playerId,monthlySaving:amount,salary:proposed};
 }
 
-return {contractTerms,evaluateContractOffer,signContract,monthlyPayroll,monthlyClubIncome,initializeContracts,settlePayroll,payrollView,resolveExpiredContracts,recoveryAgreement};
+return {renewalYears,recordContractSeason,contractTerms,evaluateContractOffer,signContract,monthlyPayroll,monthlyClubIncome,initializeContracts,settlePayroll,payrollView,resolveExpiredContracts,recoveryAgreement};
 })();
 const module_features = (()=>{
 // Training is suspended in every shipped mode. Only archived Node regression tests may opt in.
@@ -3525,6 +3574,269 @@ function shouldRetire(player,year){
 
 return {academyCandidates,emergencyAcademyPlayer,annualAcademyUsed,chooseAcademyProspects,pruneCpuRosterForAcademy,addAcademyPlayers,retirementRisk,shouldRetire};
 })();
+const module_player_discontent = (()=>{
+// Fictional contract disputes. An athlete keeps their guaranteed salary until transfer.
+const {adjustMorale,readMorale} = module_morale;
+const clamp=(v,min,max)=>Math.min(max,Math.max(min,v));
+const number=(v,fallback=0)=>Number.isFinite(v)?v:fallback;
+const RAISE_WINDOW=5,REQUEST_COOLDOWN=18,STRONG_FORM=6.67,MAX_OPEN=2,MAX_REFUSING=2;
+const idOf=p=>typeof p==='object'?p?.id:p;
+const own=(obj,id)=>id!=null&&obj&&Object.hasOwn(obj,id)?obj[id]:null;
+const entryFor=(g,p)=>own(g.playerDiscontent?.players,idOf(p));
+const failed=g=>Boolean(g.finance?.bankrupt||g.bank?.failed);
+const fit=p=>!p.transferHold&&!p.blocked&&!(p.suspensionGames>0)&&!(p.injuryGames>0);
+const wage=p=>Number.isSafeInteger(p?.contract?.monthlySalary)&&p.contract.monthlySalary>0?p.contract.monthlySalary:0;
+function roundCurrency(v){const step=v>=5000?50:v>=1000?10:1;return Math.max(1,Math.round(v/step)*step);}
+
+function state(g){
+ const old=g.playerDiscontent;
+ if(old?.version!==1||!old.players||typeof old.players!=='object'||Array.isArray(old.players)||!Array.isArray(old.notices)){
+  g.playerDiscontent={version:1,tick:0,lastKey:null,players:{},notices:[]};
+ }
+ const s=g.playerDiscontent;
+ if(!Number.isSafeInteger(s.tick)||s.tick<0)s.tick=0;
+ return s;
+}
+function notice(g,s,p,type,text){
+ const item={id:'contract-discontent:'+type+':'+g.clubId+':'+p.id+':'+s.tick,type,playerId:p.id,text,round:g.round,year:g.year};
+ s.notices=[...s.notices.slice(-19),item];
+ return item;
+}
+function startRequest(g,s,p,entry){
+ const base=wage(p);
+ const growth=clamp(number(p.overall)-number(p.contract.signedOverall,number(p.overall)),0,12);
+ const form=number(p.form,6.5);
+ const bump=clamp(.09+Math.max(0,form-STRONG_FORM)*.13+growth*.012,.09,.26);
+ const ask=Math.max(base+1,roundCurrency(base*(1+bump)));
+ const floor=Math.max(base+1,Math.min(ask,roundCurrency(base+(.58+.08*clamp(form-STRONG_FORM,0,1))*(ask-base))));
+ entry.lastRequestTick=s.tick;
+ entry.request={status:'pending',salaryAtOpen:base,asked:ask,floor,expiresAt:s.tick+RAISE_WINDOW,attempts:0};
+ return notice(g,s,p,'salary-request',p.name+' pediu um reajuste salarial. Negocie em Mercado → Contratos.');
+}
+function eligibleForRequest(g,p,entry,tick){
+ return (entry?.lastRequestTick??-100)<=tick-REQUEST_COOLDOWN&&!entry?.request&&!entry?.exit
+ && !p.loan && !p.loanOrigin && !p.transferHold && !failed(g) && wage(p)>0
+ && p.contract.throughYear>=g.year
+ && (p.contract.signedYear!==g.year||!Number.isInteger(p.contract.signedRound)||g.round-p.contract.signedRound>=10)
+ && (p.contract.lastRaiseYear==null||p.contract.lastRaiseYear<g.year)
+ && number(p.form,6.5)>=STRONG_FORM && number(p.apps)>=6 && number(p.seasonMinutes,number(p.apps)*65)>=450;
+}
+function denied(g,s,p,entry,reason){
+ delete entry.request;
+ entry.denials=number(entry.denials)+1;
+ entry.lastDenialTick=s.tick;
+ entry.lastRequestTick=s.tick;
+ const expired=reason==='salary-expired';
+ adjustMorale(p,expired?-11:-16);
+ return notice(g,s,p,reason,p.name+(expired?' ficou sem resposta sobre o reajuste e perdeu moral.':' saiu insatisfeito da negociação e perdeu moral.'));
+}
+function canDemandExit(g,p,entry){
+ if(entry.exit||p.transferHold||p.loan||p.loanOrigin||!wage(p))return false;
+ // A denied raise or wage arrears can escalate faster; poor form alone is gradual.
+ const agitation=readMorale(p)-Math.max(0,number(p.salaryPenalty));
+ const aggravated=entry.crisisWithoutPay||number(entry.lastDenialTick,-100)>=number(g.playerDiscontent?.tick)-12;
+ return aggravated?(entry.unhappyRounds??0)>=4:agitation<=-54&&(entry.unhappyRounds??0)>=8;
+}
+function clearPlayerDiscontent(g,playerOrId){
+ const id=idOf(playerOrId),s=g.playerDiscontent;
+ if(id!=null&&own(s?.players,id))delete s.players[id];
+ const p=typeof playerOrId==='object'?playerOrId:(g.roster??[]).find(x=>x.id===id);
+ if(p)delete p.contractExitDiscount;
+}
+function playerRefusesToPlay(g,p){return Boolean(entryFor(g,p)?.exit);}
+function playerExitDiscount(g,p){
+ const exit=entryFor(g,p)?.exit;
+ if(!exit)return 0;
+ const elapsed=Math.max(0,number(g.playerDiscontent?.tick)-number(exit.since));
+ return Math.min(60,30+Math.floor(elapsed/2)*3)/100;
+}
+function playerDiscontentView(g,p){
+ const e=entryFor(g,p);
+ if(!e||(!e.exit&&!e.request&&!e.unhappyRounds))return null;
+ const contract=typeof p==='object'?p:(g.roster??[]).find(x=>x.id===p);
+ const request=e.request&&!e.exit&&wage(contract)>0?{
+  status:e.request.status,currentSalary:wage(contract),askingSalary:e.request.asked,
+  expiresIn:Math.max(0,e.request.expiresAt-number(g.playerDiscontent?.tick)),attempts:e.request.attempts
+ }:null;
+ return {request,refusing:Boolean(e.exit),discountPercent:Math.round(playerExitDiscount(g,p)*100),unhappyRounds:number(e.unhappyRounds)};
+}
+function playerDiscontentNotices(g){
+ return Array.isArray(g.playerDiscontent?.notices)?g.playerDiscontent.notices.slice():[];
+}
+function advancePlayerDiscontent(g){
+ if(!Number.isInteger(g.year)||!Number.isInteger(g.round)||!g.clubId||!Array.isArray(g.roster))return [];
+ const s=state(g),key=g.clubId+':'+g.year+':'+g.round;
+ if(s.lastKey===key)return [];
+ s.lastKey=key;
+ s.tick++;
+ const events=[],rosterIds=new Set(g.roster.map(p=>p.id));
+ for(const id of Object.keys(s.players))if(!rosterIds.has(id))delete s.players[id];
+ let refusing=g.roster.filter(p=>playerRefusesToPlay(g,p)).length;
+ const available=g.roster.filter(p=>fit(p)&&!playerRefusesToPlay(g,p));
+ // Do not intensify a crisis if the remaining healthy squad cannot field a legal XI.
+ let eligibleKeepers=available.filter(p=>p.pos==='GOL').length,outfield=available.length-eligibleKeepers;
+ for(const p of g.roster){
+  if(!p.id)continue;
+  const unhappy=readMorale(p)-Math.max(0,number(p.salaryPenalty));
+  let entry=entryFor(g,p);
+  if(!entry&&unhappy<=-43)entry={unhappyRounds:0};
+  if(!entry){delete p.contractExitDiscount;continue;}
+  if(entry.request){
+   if(p.transferHold||p.loan||p.loanOrigin||wage(p)!==entry.request.salaryAtOpen){
+    delete entry.request;
+   }else if(s.tick>=entry.request.expiresAt)events.push(denied(g,s,p,entry,'salary-expired'));
+  }
+  const current=readMorale(p)-Math.max(0,number(p.salaryPenalty));
+  if(current<=-43)entry.unhappyRounds=number(entry.unhappyRounds)+1;
+  else if(current>=-23)entry.unhappyRounds=0;
+  else entry.unhappyRounds=Math.max(0,number(entry.unhappyRounds)-1);
+  entry.crisisWithoutPay=number(p.salaryPenalty)>=23;
+  if(refusing<MAX_REFUSING&&number(s.lastExitNotice,-100)<=s.tick-5&&fit(p)&&canDemandExit(g,p,entry)
+   &&eligibleKeepers-Number(p.pos==='GOL')>=1&&outfield-Number(p.pos!=='GOL')>=10){
+   entry.exit={since:s.tick};
+   delete entry.request;
+   if(p.pos==='GOL')eligibleKeepers--;else outfield--;
+   refusing++;s.lastExitNotice=s.tick;
+   events.push(notice(g,s,p,'player-exit',p.name+' pediu para sair e se recusa a jogar até a transferência. O deságio de mercado começa em 30%.'));
+  }
+  if(entry.request||entry.exit||entry.unhappyRounds||number(entry.lastRequestTick,-100)>s.tick-REQUEST_COOLDOWN)Object.defineProperty(s.players,p.id,{value:entry,writable:true,configurable:true,enumerable:true});
+  else if(own(s.players,p.id))delete s.players[p.id];
+  const discount=playerExitDiscount(g,p);
+  if(discount)p.contractExitDiscount=discount;else delete p.contractExitDiscount;
+ }
+ const active=g.roster.filter(p=>entryFor(g,p)?.request).length;
+ // Limit to one new request every twelve club fixtures, not clusters of notifications.
+ if(!failed(g)&&active<MAX_OPEN&&number(s.lastRaiseNotice,-100)<=s.tick-12&&s.tick>=6){
+  const candidates=g.roster.filter(p=>eligibleForRequest(g,p,entryFor(g,p),s.tick))
+   .sort((a,b)=>number(b.form)-number(a.form)||number(b.seasonMinutes)-number(a.seasonMinutes)||String(a.id).localeCompare(String(b.id)));
+  if(candidates.length){
+   const p=candidates[0],entry=entryFor(g,p)??{};
+   Object.defineProperty(s.players,p.id,{value:entry,writable:true,configurable:true,enumerable:true});
+   events.push(startRequest(g,s,p,entry));
+   s.lastRaiseNotice=s.tick;
+  }
+ }
+ return events;
+}
+function respondToSalaryRequest(g,{playerId,action,salary}={}){
+ const p=(g.roster??[]).find(x=>x.id===playerId),entry=p&&entryFor(g,p),request=entry?.request;
+ if(!p||!request||entry.exit||p.loan||p.loanOrigin||p.transferHold||wage(p)!==request.salaryAtOpen||failed(g))throw Error('O pedido salarial não está mais disponível.');
+ const s=state(g);
+ if(action==='decline'){
+  denied(g,s,p,entry,'salary-declined');
+  return {status:'declined',playerId:p.id,name:p.name,contract:p.contract,view:playerDiscontentView(g,p)};
+ }
+ if(action!=='offer'||!Number.isSafeInteger(salary)||salary<=0||salary>roundCurrency(request.salaryAtOpen*1.5))throw Error('Informe um salário mensal válido, até 50% acima do atual.');
+ const attempts=request.attempts;
+ const threshold=attempts===0?Math.max(request.floor,roundCurrency(request.asked*.985)):attempts===1?Math.max(request.floor,roundCurrency((request.asked+request.floor)/2)):request.floor;
+ if(salary>=threshold){
+  p.contract={...p.contract,monthlySalary:salary,lastRaiseYear:g.year,lastRaiseRound:g.round};
+  adjustMorale(p,12);
+  delete entry.request;
+  entry.lastRequestTick=s.tick;
+  entry.denials=0;entry.unhappyRounds=0;
+  return {status:'accepted',playerId:p.id,name:p.name,contract:p.contract,view:playerDiscontentView(g,p)};
+ }
+ if(attempts>=2){
+  denied(g,s,p,entry,'salary-walked');
+  return {status:'walked',playerId:p.id,name:p.name,contract:p.contract,view:playerDiscontentView(g,p)};
+ }
+ request.attempts++;
+ request.status='countered';
+ request.asked=Math.max(request.floor,roundCurrency((2*request.asked+request.floor)/3));
+ return {status:'countered',playerId:p.id,name:p.name,view:playerDiscontentView(g,p)};
+}
+
+return {clearPlayerDiscontent,playerRefusesToPlay,playerExitDiscount,playerDiscontentView,playerDiscontentNotices,advancePlayerDiscontent,respondToSalaryRequest};
+})();
+const module_contract_actions = (()=>{
+const {contractTerms,evaluateContractOffer,signContract,initializeContracts,payrollView,settlePayroll} = module_contracts;
+function publicContractTerms(t){
+ if(!t)return null;
+ const {openingSalary,openingYears,minYears,maxYears,firstExtensionYear}=t;
+ return {openingSalary,openingYears,minYears,maxYears,...(firstExtensionYear?{firstExtensionYear}:{})};
+}
+function discontent(game,player){
+ return game.playerDiscontent?.players?.[player.id]??null;
+}
+function blockedByDiscontent(game,player){
+ const state=discontent(game,player);
+ return Boolean(state?.request||state?.exit);
+}
+function renewalTerms(game,player){
+ if(game.startYear!==2026||!player.contract||player.loan||player.loanOrigin||player.transferHold||player.contract.throughYear>game.year+1||player.contract.renewedYear===game.year||blockedByDiscontent(game,player))return null;
+ const term=contractTerms(player,game.divisionById?.[game.clubId],{year:game.year,renewal:true});
+ return {...term,firstExtensionYear:Math.max(game.year,player.contract.throughYear+1)};
+}
+function signRenewal(game,p,offer,terms){
+ const contract=signContract(p,{...offer,role:p.contract.role},game.year);
+ contract.throughYear=terms.firstExtensionYear+offer.years-1;
+ contract.signedRound=game.round;
+ contract.renewedYear=game.year;
+ return contract;
+}
+function renewalBatchQuote(game,{excludePlayerIds=[],excludeIds=[]}={}){
+ if(game.startYear!==2026)return {players:[],monthlyIncrease:0,monthlyPayrollAfter:0,budgetAllowed:false};
+ const excluded=new Set([...excludePlayerIds,...excludeIds]);
+ const talks=activeContractTalks(game);
+ const players=(game.roster??[]).filter(p=>p.contract?.throughYear<=game.year&&!p.contract?.manualRenewal&&!talks[p.id]&&!(p.morale < -35)&&!(discontent(game,p)?.unhappyRounds>=2)&&!excluded.has(p.id)).flatMap(p=>{
+  const t=renewalTerms(game,p);
+  return t?[{playerId:p.id,name:p.name,age:p.age,currentSalary:p.contract.monthlySalary,salary:t.openingSalary,years:t.openingYears,throughYear:t.firstExtensionYear+t.openingYears-1}]:[];
+ });
+ const pay=payrollView(game),monthlyIncrease=players.reduce((sum,p)=>sum+p.salary-p.currentSalary,0),monthlyPayrollAfter=pay.monthlyWages+monthlyIncrease;
+ const nextMonthlyNet=pay.monthlyNet-monthlyIncrease;
+ // Optional bulk transaction: prevent an increase from draining >2 months of projected wage funding.
+ const budgetAllowed=!game.finance?.bankrupt&&(monthlyIncrease<=0||nextMonthlyNet>=0||(game.balance??0)>=2*(-nextMonthlyNet));
+ return {players,monthlyIncrease,monthlyPayrollAfter,budgetAllowed};
+}
+function renewExpiringContracts(game,options={}){
+ const q=renewalBatchQuote(game,options);
+ if(options.expected!==undefined){
+  const rowKey=p=>JSON.stringify([p?.playerId,p?.salary,p?.throughYear]);
+  const quoted=Array.isArray(options.expected)?options.expected.map(rowKey).sort():[];
+  const current=q.players.map(rowKey).sort();
+  if(!Array.isArray(options.expected)||quoted.length!==current.length||current.some((x,i)=>x!==quoted[i]))throw Error('A lista ou as condições mudaram. Revise a nova simulação antes de confirmar.');
+ }
+ if(!q.players.length)throw Error('Nenhum vínculo no fim desta temporada está disponível para renovação em lote.');
+ if(!q.budgetAllowed)throw Error('A nova folha não cabe no caixa atual. Negocie os vínculos individualmente.');
+ settlePayroll(game);
+ const byId=new Map(game.roster.map(p=>[p.id,p]));
+ const renewed=q.players.map(row=>{
+  const p=byId.get(row.playerId);
+  const contract=signRenewal(game,p,row,renewalTerms(game,p));
+  return {...row,contract};
+ });
+ return {status:'accepted',renewed,monthlyIncrease:q.monthlyIncrease,monthlyPayrollAfter:q.monthlyPayrollAfter};
+}
+function activeContractTalks(game){
+ const all={...(game.contractTalks??{})};
+ if(game.contractTalk?.playerId&&!all[game.contractTalk.playerId])all[game.contractTalk.playerId]=game.contractTalk;
+ return Object.fromEntries(Object.entries(all).filter(([id,t])=>t?.round===game.round&&t.year===game.year&&game.roster.some(p=>p.id===id&&!p.transferHold)));
+}
+function renewPlayerContract(game,body){
+ initializeContracts(game);
+ const p=game.roster.find(x=>x.id===body.playerId);
+ const terms=p&&renewalTerms(game,p);
+ if(!terms)throw Error('A renovação não está disponível para este jogador.');
+ const talks=activeContractTalks(game),last=talks[p.id];
+ const n=last?.attempt??0;
+ if(n>=3)throw Error('O jogador encerrou a conversa. Tente em outra rodada.');
+ p.contract.manualRenewal=true;
+ const offer=evaluateContractOffer(terms,body,n);
+ if(offer.status==='accepted'){
+  settlePayroll(game);
+  const contract=signRenewal(game,p,offer,terms);
+  delete talks[p.id];game.contractTalks=talks;delete game.contractTalk;
+  return {status:'accepted',playerId:p.id,name:p.name,contract};
+ }
+ talks[p.id]={playerId:p.id,round:game.round,year:game.year,status:offer.status,attempt:offer.status==='walked'?3:n+1,
+  ...(offer.status==='countered'?{terms:{...publicContractTerms(terms),currentSalary:offer.salary,currentYears:offer.years}}:{})};
+ game.contractTalks=talks;delete game.contractTalk;
+ return {status:offer.status,playerId:p.id,name:p.name};
+}
+
+return {publicContractTerms,renewalTerms,renewalBatchQuote,renewExpiringContracts,activeContractTalks,renewPlayerContract};
+})();
 const module_market_form = (()=>{
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));
 // Aggregate the last six results per club once per read of a given game/round.
@@ -3680,7 +3992,7 @@ return {POSITIONS,positionDistance,positionMultiplier,positionFit,lineupPosition
 })();
 const module_match_discipline = (()=>{
 // Sporting availability is separate from a coach-board or registration block.
-const playerUnavailable=p=>Boolean(p?.blocked||p?.suspensionGames>0||p?.injuryGames>0);
+const playerUnavailable=p=>Boolean(p?.blocked||p?.suspensionGames>0||p?.injuryGames>0||p?.contractExitDiscount>0);
 
 function applyDiscipline(player,matchPlayer){
  const p=matchPlayer??{};
@@ -4432,6 +4744,8 @@ function settleIndividualTraining(game,plan,minutesById){
 return {TRAINING_DURATION_MS,scoreDrill,TEAM_TRAINING_REWARDS,trainingSummary,trainingState,startTraining,submitTraining,settleTraining};
 })();
 const module_engine = (()=>{
+const {advancePlayerDiscontent} = module_player_discontent;
+const {renewExpiringContracts} = module_contract_actions;
 const {applyClubMarketTrend} = module_market_form;
 const {enableCommercial,awardCommercialPrize,commercialActive,prepareCommercialRenewal} = module_commercial;
 const {enablePayments,requirePaymentDecision,decidePayments,updateTransferSanction} = module_payments;
@@ -4441,7 +4755,7 @@ const {matchBalance} = module_match_balance;
 const {lineupPositions,assignPositionLineup,rankPositionCandidates} = module_positions;
 const {applyDiscipline,playerUnavailable} = module_match_discipline;
 const {matchAbility,moraleFactor,appearanceMorale,restMorale,readMorale,applyTeamFormMorale} = module_morale;
-const {initializeContracts,settlePayroll,resolveExpiredContracts,monthlyPayroll,monthlyClubIncome} = module_contracts;
+const {initializeContracts,settlePayroll,resolveExpiredContracts,recordContractSeason,monthlyPayroll,monthlyClubIncome} = module_contracts;
 const {monthlyOperatingCost} = module_operations;
 const {stadiumSettlement,stadiumPreview} = module_stadium;
 const {bankView,isBankrupt,tickBank,settleBankMonth,assessFinancialDistress,awayOperatingCost} = module_bank;
@@ -5087,10 +5401,10 @@ function closeSeason(g){
 // newly qualified club. Old assets, players and debt stay with the former club.
 function replaceEliminatedClub(g,moves){
  const old=g.clubId,index=moves.filter(m=>m.to==='OUT').findIndex(m=>m.id===old),target=g.history.at(-1).qualifiers[index];
- const officeKeys=['finance','payroll','payments','commercial','commercialRenewal','pendingTransfers','transferListed','terminationLog','freePool','academySelection','academyPromoted','squadEvents','ticketPromotion','ticketPriceChoice','stadiumExpansion','lastTransfer','contractTalks'];
+ const officeKeys=['finance','payroll','payments','commercial','commercialRenewal','pendingTransfers','transferListed','terminationLog','freePool','academySelection','academyPromoted','squadEvents','ticketPromotion','ticketPriceChoice','stadiumExpansion','lastTransfer','contractTalks','playerDiscontent','autoRenewContracts','lastAutomaticRenewal'];
  const office=Object.fromEntries(officeKeys.filter(k=>Object.hasOwn(g,k)).map(k=>[k,g[k]]));
  const hadPayments=!!g.payments,failed=isBankrupt(g),failureReason=g.finance?.reason;
- (g.worldClubs??={})[old]={clubId:old,year:g.year-1,through:2,roster:g.roster,balance:g.balance,coachOffice:office,coachOfficeSeason:g.year-1,outsideNational:true};
+ (g.worldClubs??={})[old]={clubId:old,year:g.year-1,through:2,roster:g.roster.map(({contractExitDiscount,...player})=>player),balance:g.balance,coachOffice:office,coachOfficeSeason:g.year-1,outsideNational:true};
  const next=g.worldClubs[target];delete g.worldClubs[target];
  for(const k of [...officeKeys,'transferDeal','transferLog','lastMatch','preferredLineup','preferredAssignments','lineupAssignments','evolution','deskReport','lastRetirements'])delete g[k];
  g.clubId=target;g.roster=next.roster;g.balance=next.balance;g.formation='4-4-2';g.pregameStyle='balanced';g.lineup=bestEleven(g.roster,g.formation);
@@ -5127,6 +5441,11 @@ function nextSeason(g) {
         retired.push({name:p.name,age:p.age,pos:p.pos});
         g.roster=g.roster.filter(x=>x.id!==p.id);
       }
+    }
+    for(const p of g.roster)recordContractSeason(p,year);
+    if(g.autoRenewContracts&&!isBankrupt(g)){
+      try {const receipt=renewExpiringContracts(g);g.lastAutomaticRenewal={year,count:receipt.renewed.length,monthlyIncrease:receipt.monthlyIncrease};}
+      catch(error){g.lastAutomaticRenewal={year,count:0,reason:error.message};}
     }
     g.history.at(-1).retired=retired;
     g.lastRetirements=retired;
@@ -5272,7 +5591,7 @@ function advance(g,{overrides=[],world=[]}={}) {
     g.lastMatch.rankBefore=before??null;
     g.lastMatch.rankAfter=clubRank(g,own);
   }
-  if(own&&modern(g)&&!isBankrupt(g)){applyTeamFormMorale(g,own);applyClubMarketTrend(g.roster,g,g.clubId,own.round);}
+  if(own&&modern(g)&&!isBankrupt(g)){applyTeamFormMorale(g,own);applyClubMarketTrend(g.roster,g,g.clubId,own.round);if(advancePlayerDiscontent(g).some(event=>event.type==='player-exit'))repairLineup(g);}
   playoffs(g);
   settleCompetitionPrize(g);
   if(own&&resetStageBooking(g,own.division,g.round)){
@@ -5448,7 +5767,7 @@ const {getCoachOffer,acceptCoachJob} = module_coach_career;
 const officeKeys=['finance','payroll','payments','commercial','commercialRenewal','academySelection','lastRetirements','trainingBreakthroughs',
  'ticketPromotion','ticketPriceChoice','stadiumExpansion','squadEvents','lastMatch','lastTransfer','preferredLineup','preferredAssignments','pregameStyle','formation','lineup','lineupAssignments'];
 const expireKeys=['pendingTransfers','transferDeal','transferLog','transferListed','terminationTalks','terminationLog','deskReport','contractTalk',
- 'contractTalks','training','trainingAttempt','trainingFocus'];
+ 'contractTalks','playerDiscontent','autoRenewContracts','lastAutomaticRenewal','training','trainingAttempt','trainingFocus'];
 const owns=(m,id)=>m.home===id||m.away===id;
 const validFormation=x=>['4-4-2','4-3-3','4-2-3-1','3-5-2','3-4-3','4-5-1','5-3-2','5-4-1','4-1-4-1'].includes(x);
 const offices=v=>Object.fromEntries(officeKeys.filter(key=>Object.hasOwn(v,key)).map(k=>[k,v[k]]));
@@ -5474,7 +5793,7 @@ function switchCoachClub(g,offerId){
  // The AIs consume a club's own budget and roster, never those of its coach.
  const time=transferCalendar(g);
  const departing={clubId:old,year:g.year,through:time.windows.filter(w=>w.start<=today).length,
-  academyPromoted:annualAcademyUsed(g),observedYear:g.year,throughRound:g.round-1,balance:g.balance,roster:structuredClone(g.roster),coachOffice:oldOffice,coachOfficeSeason:g.year};
+  academyPromoted:annualAcademyUsed(g),observedYear:g.year,throughRound:g.round-1,balance:g.balance,roster:structuredClone(g.roster.map(({contractExitDiscount,...player})=>player)),coachOffice:oldOffice,coachOfficeSeason:g.year};
  const nextRoster=destination.roster,formation=validFormation(nextOffice.formation)?nextOffice.formation:'4-4-2';
  const scratch={formation,roster:nextRoster,lineup:nextOffice.lineup??bestEleven(nextRoster,formation),preferredLineup:nextOffice.preferredLineup,preferredAssignments:nextOffice.preferredAssignments};
  if(repairLineup(scratch).length!==11)throw Error('O novo clube não tem onze atletas aptos nesta rodada.');
@@ -5520,47 +5839,6 @@ function coachOfferDetails(g,offerId){
 }
 
 return {switchCoachClub,coachOfferDetails};
-})();
-const module_contract_actions = (()=>{
-const {contractTerms,evaluateContractOffer,signContract,initializeContracts} = module_contracts;
-function publicContractTerms(t){
- if(!t)return null;
- const {openingSalary,openingYears,minYears,maxYears}=t;
- return {openingSalary,openingYears,minYears,maxYears};
-}
-function renewalTerms(game,player){
- if(game.startYear!==2026||!player.contract||player.transferHold||player.contract.throughYear>game.year+1)return null;
- const term=contractTerms(player,game.divisionById[game.clubId],{year:game.year,renewal:true});
- const minYears=Math.max(1,player.contract.throughYear-game.year+2);
- if(minYears>term.maxYears)return null;
- return {...term,minYears,openingYears:Math.max(minYears,term.openingYears)};
-}
-function activeContractTalks(game){
- const all={...(game.contractTalks??{})};
- if(game.contractTalk?.playerId&&!all[game.contractTalk.playerId])all[game.contractTalk.playerId]=game.contractTalk;
- return Object.fromEntries(Object.entries(all).filter(([id,t])=>t?.round===game.round&&t.year===game.year&&game.roster.some(p=>p.id===id&&!p.transferHold)));
-}
-function renewPlayerContract(game,body){
- initializeContracts(game);
- const p=game.roster.find(x=>x.id===body.playerId);
- const terms=p&&renewalTerms(game,p);
- if(!terms)throw Error('A renovação não está disponível para este jogador.');
- const talks=activeContractTalks(game),last=talks[p.id];
- const n=last?.attempt??0;
- if(n>=3)throw Error('O jogador encerrou a conversa. Tente em outra rodada.');
- const offer=evaluateContractOffer(terms,body,n);
- if(offer.status==='accepted'){
-  const contract=signContract(p,offer,game.year);
-  delete talks[p.id];game.contractTalks=talks;delete game.contractTalk;
-  return {status:'accepted',playerId:p.id,name:p.name,contract};
- }
- talks[p.id]={playerId:p.id,round:game.round,year:game.year,status:offer.status,attempt:offer.status==='walked'?3:n+1,
-  ...(offer.status==='countered'?{terms:{...publicContractTerms(terms),currentSalary:offer.salary,currentYears:offer.years}}:{})};
- game.contractTalks=talks;delete game.contractTalk;
- return {status:offer.status,playerId:p.id,name:p.name};
-}
-
-return {publicContractTerms,renewalTerms,activeContractTalks,renewPlayerContract};
 })();
 const module_tactical_fit = (()=>{
 const {positionMultiplier} = module_positions;
@@ -6046,6 +6324,7 @@ const clamp=(v,a,b)=>Math.max(a,Math.min(v,b));
 function stableNumber(key){let n=2166136261;for(const c of String(key))n=Math.imul(n^c.charCodeAt(0),16777619);return ((n^(n>>>16))>>>0);}
 function cpuListingPrice(player){
  const referencePrice=marketValue(player);
+ if(player.contractExitDiscount>0)return {referencePrice,price:referencePrice,discountPercent:0};
  const discount=clamp(.40-.10*((player.form??6.5)-6.5),.30,.50);
  const price=clamp(Math.round(referencePrice*(1-discount)/50)*50,Math.ceil(referencePrice*.5),Math.floor(referencePrice*.7));
  return {referencePrice,price,discountPercent:Math.round((1-price/referencePrice)*100)};
@@ -6146,7 +6425,7 @@ function moveTo(p,roster,contract,registrationDate,sameCompetition){
  const numbers=new Set(roster.map(x=>x.number));
  let number=1;while(numbers.has(number))number++;
  const result={...p,number,apps:0,seasonMinutes:0,goals:0,assists:0,yellows:sameCompetition?p.yellows??0:0,suspensionGames:sameCompetition?p.suspensionGames??0:0,lastRating:null,lastGain:0};
- delete result.transferHold;delete result.salaryArrears;delete result.salaryPenalty;delete result.marketClubTrend;
+ delete result.transferHold;delete result.contractExitDiscount;delete result.salaryArrears;delete result.salaryPenalty;delete result.marketClubTrend;
  if(contract)signContract(result,contract,registrationDate);
  roster.push(result);
  return result;
@@ -6229,17 +6508,17 @@ function candidateAI(g,peers,options={}){
   buy.push(...viable);
  }
  const listed=listedIds(options),modernDesk=modern(g),surpriseDay=unsolicitedBidWindow(g);
- const sale=g.roster.filter(p=>!listed.has(p.id)&&!p.transferHold&&!playerUnavailable(p)&&p.age>=17&&(!p.emergencyReserve||p.apps>=8)&&canSell(g,p)&&
-  (!modernDesk||ownListed(g,p)||surpriseDay&&standout(p,g,ownAverage))).sort((a,b)=>{
+ const sale=g.roster.filter(p=>!listed.has(p.id)&&!p.transferHold&&(!playerUnavailable(p)||p.contractExitDiscount>0)&&p.age>=17&&(!p.emergencyReserve||p.apps>=8)&&canSell(g,p)&&
+  (!modernDesk||ownListed(g,p)||p.contractExitDiscount>0||surpriseDay&&standout(p,g,ownAverage))).sort((a,b)=>{
   const demand=p=>(p.form??6.5)*3+Math.min(12,p.apps??0)*.63+p.overall*.23+Math.max(0,p.potential-p.overall)*.46;
-  return Number(ownListed(g,b))-Number(ownListed(g,a))||demand(b)-demand(a);
+  return Number(ownListed(g,b)||b.contractExitDiscount>0)-Number(ownListed(g,a)||a.contractExitDiscount>0)||demand(b)-demand(a);
  });
  const sell=[];
  const slots=Math.max(...shortlist.map(c=>cpuSaleSlots(g,jointRegistration(g,c.id).window)));
  const rankedClubs=shortlist.map(c=>({...c,depth:state(c).roster.filter(x=>x.pos!=='GOL').length>24?5:3}));
  let surprise=false;
  for(const p of slots?sale:[]){
-  const localListing=modernDesk&&ownListed(g,p);
+  const localListing=modernDesk&&(ownListed(g,p)||p.contractExitDiscount>0);
   if(modernDesk&&!localListing&&surprise)continue;
   const suitable=rankedClubs.filter(c=>{
    if(c.external&&((p.age>30&&p.overall<c.rating-5)||p.overall+Math.min(5,Math.max(0,p.potential-p.overall)*.4)<c.rating-10))return false;
@@ -6495,7 +6774,7 @@ function terminate(g,body,options){
  settlePayroll(g); // settle accrued wages before removing the contract
  if(g.balance<amount)throw Error('Saldo insuficiente após a folha salarial.');
  g.balance-=amount;
- const released={...p,availableYear:g.year};delete released.contract;delete released.transferHold;
+ const released={...p,availableYear:g.year};delete released.contract;delete released.transferHold;delete released.contractExitDiscount;
  (g.freePool??=[]).push(released);g.freePool=g.freePool.slice(-40);
  g.roster=g.roster.filter(x=>x.id!==p.id);if(g.transferListed)delete g.transferListed[p.id];
  if(g.terminationTalks)delete g.terminationTalks[p.id];if(g.contractTalks)delete g.contractTalks[p.id];
@@ -6538,7 +6817,7 @@ function deskAction(g,action,body,peers=[],options={}){
  if(action==='release'){
   const p=g.roster.find(x=>x.id===body.playerId);
   if(!p||!canSell(g,p))throw Error('Mantenha um goleiro e dez jogadores de linha disponíveis.');
-  if(modern(g)){const released={...p,availableYear:g.year+1};delete released.contract;delete released.transferHold;(g.freePool??=[]).push(released);g.freePool=g.freePool.slice(-40);}
+  if(modern(g)){const released={...p,availableYear:g.year+1};delete released.contract;delete released.transferHold;delete released.contractExitDiscount;(g.freePool??=[]).push(released);g.freePool=g.freePool.slice(-40);}
   g.roster=g.roster.filter(x=>x.id!==p.id);if(g.transferListed)delete g.transferListed[p.id];repairLineup(g);return null;
  }
  if(action==='direct'){
@@ -7237,6 +7516,7 @@ function finishSeason(game) {
 return {canFinishSeason,finishSeason};
 })();
 const module_career_view = (()=>{
+const {playerDiscontentView,playerDiscontentNotices} = module_player_discontent;
 const {tacticalLineup,tacticalFit,tacticalStyles,crowdLevel} = module_tactical_fit;
 const {commercialView,commercialSummary} = module_commercial;
 const {financialProjection} = module_financial_projection;
@@ -7248,7 +7528,7 @@ const {squadEventsView} = module_squad_events;
 const {readMorale,moraleFactor} = module_morale;
 const {coachView} = module_coach_career;
 const {initializeContracts,payrollView} = module_contracts;
-const {renewalTerms,publicContractTerms,activeContractTalks} = module_contract_actions;
+const {renewalTerms,publicContractTerms,activeContractTalks,renewalBatchQuote} = module_contract_actions;
 const {refreshCareerAges} = module_player_age;
 const {playerProfile} = module_player_profile;
 const {opponentScout} = module_opponent_scout;
@@ -7274,7 +7554,7 @@ const catalog=CLUBS.map(club=>{
 function presentPlayer(p){
  const profile=playerProfile(p);
  const {marketScale:privateScale,marketClubTrend:privateTrend,...publicPlayer}=p;
- if(publicPlayer.contract){const {signedOverall,...contract}=publicPlayer.contract;publicPlayer.contract=contract;}
+ if(publicPlayer.contract){const {signedOverall,renewalHistory,manualRenewal,...contract}=publicPlayer.contract;publicPlayer.contract=contract;}
  return profile?{...publicPlayer,profile:{id:profile.id,label:profile.label,description:profile.description}}:publicPlayer;
 }
 function deskWithProfiles(g,peers,options={}){
@@ -7293,7 +7573,7 @@ function snapshot(game,revision,compact=false) {
   refreshCareerAges(game);
   repairLineup(game);
   if(game.startYear===2026)initializeContracts(game);
-  const {competitionStats:privateCompetitionStats,evolution:privateEvolution,squads,aiRosters,worldClubs,transferDeal,transferLog,transferListed,terminationTalks,contractTalks:oldTalks,contractTalk:oldTalk,coach:coachState,squadEvents:privateEvents,training,trainingSeed,trainingAttempt,preferredAssignments,finance,leaguePulse,payroll:payrollState,payments:privatePayments,commercial:privateCommercial,commercialRenewal:privateRenewal,commercialCampaigns:privateCampaigns,...result}=game;
+  const {competitionStats:privateCompetitionStats,playerDiscontent:privateDiscontent,evolution:privateEvolution,squads,aiRosters,worldClubs,transferDeal,transferLog,transferListed,terminationTalks,contractTalks:oldTalks,contractTalk:oldTalk,coach:coachState,squadEvents:privateEvents,training,trainingSeed,trainingAttempt,preferredAssignments,finance,leaguePulse,payroll:payrollState,payments:privatePayments,commercial:privateCommercial,commercialRenewal:privateRenewal,commercialCampaigns:privateCampaigns,...result}=game;
   const table=Object.fromEntries(['A','B','C','D'].map(d=>[d,standings(game,d)]));
   const current=fixtures(game).find(m=>[m.home,m.away].includes(game.clubId)&&m.hg==null);
   const upcomingOwn=game.schedule.find(m=>m.hg==null&&m.round>=game.round&&(m.home===game.clubId||m.away===game.clubId));
@@ -7319,11 +7599,14 @@ function snapshot(game,revision,compact=false) {
     }))}:null;
   const coach=coachView(game),vestiario=game.startYear===2026?squadEventsView(game):null;
   const evolution=evolutionView(game,coach,vestiario,transferCalendar(game),bank);
+  evolution.notifications=[...playerDiscontentNotices(game).map(n=>({...n,title:({
+    'salary-request':'Pedido de reajuste salarial','salary-declined':'Reajuste recusado','salary-expired':'Pedido de reajuste expirado','salary-walked':'Negociação salarial encerrada','player-exit':'Pedido de saída'
+  })[n.type]??'Vínculo do elenco',body:n.text,target:n.type==='player-exit'?'market':'contracts',priority:['salary-request','player-exit'].includes(n.type)?'high':'normal'})),...evolution.notifications];
   const info=compact?{commercial:commercialSummary(game),projection:null}:financeDetails(game,revision);
   const {commercial,projection}=info;
-  return {...result,followingMatchDate:followingOwn?simulationDate({year:game.year,round:followingOwn.round}):null,nextMatchDate:upcomingOwn?simulationDate({year:game.year,round:upcomingOwn.round}):null,nextHomeDate:next?simulationDate({year:game.year,round:next.round}):null,commercial,projection,payments:paymentsView(game,true),evolution,coach,vestiario,contractTalks:activeContractTalks(game),payroll:game.startYear===2026?payrollView(game):null,bank,stadium:stadiumExpansionView(game),stadiumTicket:ticket,stadiumNext:stadium,stadiumOptions,roundDesk:roundDesk(game,current,bank,current?.home===game.clubId?stadiumOptions:null),
+  return {...result,followingMatchDate:followingOwn?simulationDate({year:game.year,round:followingOwn.round}):null,nextMatchDate:upcomingOwn?simulationDate({year:game.year,round:upcomingOwn.round}):null,nextHomeDate:next?simulationDate({year:game.year,round:next.round}):null,commercial,projection,payments:paymentsView(game,true),evolution,coach,vestiario,contractTalks:activeContractTalks(game),renewalBatch:renewalBatchQuote(game),payroll:game.startYear===2026?payrollView(game):null,bank,stadium:stadiumExpansionView(game),stadiumTicket:ticket,stadiumNext:stadium,stadiumOptions,roundDesk:roundDesk(game,current,bank,current?.home===game.clubId?stadiumOptions:null),
     scout,tacticPreview,
-    pregameTraining:!trainingEnabled()||isBankrupt(game)?null:trainingSummary(game),story:careerStory(game,table),transferCalendar:transferCalendar(game),lastRound:seasonEndRound(game),roster:game.roster.map(p=>presentPlayer({...p,eventBlocked:p.blocked??0,blocked:Math.max(p.blocked??0,p.injuryGames??0,p.suspensionGames??0),positionFit:positionFit(p),morale:readMorale(p),formEffect:Math.round((moraleFactor(p)-1)*100),value:marketValue(p),...(game.startYear===2026?{saleQuote:cpuListingPrice(p),saleListed:Boolean(game.transferListed?.[p.id])}:{}),renewalTerms:publicContractTerms(renewalTerms(game,p))})),revision,canFinishSeason:canFinishSeason(game),table,quadrangular:{B:standings(game,'C','B'),C:standings(game,'C','C')},upcoming:fixtures(game)};
+    pregameTraining:!trainingEnabled()||isBankrupt(game)?null:trainingSummary(game),story:careerStory(game,table),transferCalendar:transferCalendar(game),lastRound:seasonEndRound(game),roster:game.roster.map(p=>presentPlayer({...p,eventBlocked:p.blocked??0,blocked:Math.max(p.blocked??0,p.injuryGames??0,p.suspensionGames??0,Number(p.contractExitDiscount>0)),discontent:playerDiscontentView(game,p),positionFit:positionFit(p),morale:readMorale(p),formEffect:Math.round((moraleFactor(p)-1)*100),value:marketValue(p),...(game.startYear===2026?{saleQuote:cpuListingPrice(p),saleListed:Boolean(game.transferListed?.[p.id])}:{}),renewalTerms:publicContractTerms(renewalTerms(game,p))})),revision,canFinishSeason:canFinishSeason(game),table,quadrangular:{B:standings(game,'C','B'),C:standings(game,'C','C')},upcoming:fixtures(game)};
 }
 
 // The panel needs its own fixtures, not the rest of the four divisions.
@@ -7336,7 +7619,7 @@ function calendarRound(game,round){
 function browserSnapshot(game,revision,compact){
  const view=snapshot(game,revision,compact);
  if(!compact)return view;
- const {schedule,upcoming,academySelection,academyPromoted,contractTalks,coach,vestiario,evolution,
+ const {schedule,upcoming,academySelection,academyPromoted,contractTalks,renewalBatch,autoRenewContracts,lastAutomaticRenewal,coach,vestiario,evolution,
   startYear,year,round,clubId,balance,formation,lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
   payroll,payments,commercial,projection,bank,stadium,stadiumTicket,stadiumNext,stadiumOptions,roundDesk,scout,tacticPreview,pregameTraining,story,transferCalendar,
   lastRound,roster,canFinishSeason,table,quadrangular}=view;
@@ -7350,7 +7633,7 @@ function browserSnapshot(game,revision,compact){
  // Keep the same readable structure for the relevant fixtures and for old saves.
  return {startYear,year,round,clubId,balance,formation,followingMatchDate:view.followingMatchDate,nextMatchDate:view.nextMatchDate,nextHomeDate:view.nextHomeDate,...(game.competitionRules?{competitionRules:game.competitionRules}:{}),...(game.lastNationalExit?{lastNationalExit:game.lastNationalExit}:{}),pregameStyle:view.pregameStyle??'balanced',lineup,lineupAssignments,lastMatch,lastTransfer,divisionById,history,
   payroll:compactPayroll,...(payments?{payments}:{}),...(commercial?{commercial}:{}),bank:bank?.model==='monthly'?{...bank,offers:bank.offers.map(({pressure,projectedCashFloor,rate,...o})=>o)}:bank,stadium:stadium?{capacity:stadium.capacity,base:stadium.base,name:stadium.name,source:stadium.source,sourceYear:stadium.sourceYear,invested:stadium.invested,maintenance:stadium.maintenance,offers:stadium.offers.map(o=>[o.seats,o.cost,o.maintenance])}:null,stadiumTicket:stadiumNext?null:ticketInfo(stadiumTicket),stadiumNext:ticketInfo(stadiumNext),roundDesk:deskInfo,scout,tacticPreview,pregameTraining,story,transferCalendar,
-  lastRound,roster,canFinishSeason,table,quadrangular,revision,...(view.terminationLog?.length?{terminationLog:view.terminationLog}:{}),academySelection,academyPromoted,contractTalks,coach,vestiario,evolution:{notifications:evolution.notifications,board:evolution.board},
+  lastRound,roster,canFinishSeason,table,quadrangular,revision,...(view.terminationLog?.length?{terminationLog:view.terminationLog}:{}),academySelection,academyPromoted,contractTalks,renewalBatch,autoRenewContracts,lastAutomaticRenewal,coach,vestiario,evolution:{notifications:evolution.notifications,board:evolution.board},
   upcoming:upcoming.filter(own).map(calendarFixture),schedule:schedule.filter(own).map(calendarFixture)};
 }
 
@@ -7366,7 +7649,8 @@ const {trainingEnabled} = module_features;
 const {decideSquadEvent} = module_squad_events;
 const {initializeCoach,renameCoach,declineCoachJob} = module_coach_career;
 const {switchCoachClub,coachOfferDetails} = module_coach_club;
-const {renewPlayerContract} = module_contract_actions;
+const {respondToSalaryRequest} = module_player_discontent;
+const {renewPlayerContract,renewExpiringContracts} = module_contract_actions;
 const {initializeContracts} = module_contracts;
 const {refreshCareerAges} = module_player_age;
 const {catalog,currentIds,browserSnapshot,calendarRound,deskWithProfiles,financeDetails} = module_career_view;
@@ -7541,6 +7825,12 @@ function routeLocal(record,path,body,revision,now=Date.now(),compact=false){
    else if(path==='finance/refinance')receipt=refinance(g,body.months);
    else if(path==='finance/repay')receipt=repayEarly(g,body.loanId);
    else if(path==='finance/contract')receipt=renewPlayerContract(g,body);
+   else if(path==='finance/contract-batch')receipt=renewExpiringContracts(g,{expected:body.expected});
+   else if(path==='finance/contract-auto'&&g.startYear===2026){
+    if(typeof body.active!=='boolean')return fail('Escolha se a renovação automática fica ativa.');
+    g.autoRenewContracts=body.active;
+   }
+   else if(path==='finance/salary-request')receipt=respondToSalaryRequest(g,body);
    else if(path==='finance/stadium-expand')receipt=expandStadium(g,body);
    else if(path==='finance/tickets'){
     setTicketPolicy(g,g.schedule.find(m=>m.round>=g.round&&m.home===g.clubId&&m.hg==null),body);
@@ -8883,6 +9173,30 @@ function pendingTransfers(rows){
  if(!rows?.length)return '';
  return '<section class="box pad pending-deals">'+head('Acordos aguardando inscrição')+rows.map(q=>'<article class="row"><div><b>'+esc(q.player?.name??q.playerName??q.name)+'</b><small class="tiny">'+(q.side==='sell'?'Saída':'Chegada')+' · '+money(q.price)+'</small></div><div><b>'+fmtDate(q.registrationDate??q.dueDate??q.date)+'</b><small class="tiny">'+(q.side==='sell'?'Segue no elenco até o registro':q.paymentPlan?.months?'Entrada reservada; demais parcelas após inscrição':'Valor reservado; jogador ainda não inscrito')+'</small></div></article>').join('')+'</section>';
 }
+function contractBulkPanel(){
+ const q=g.renewalBatch;if(!q)return '';
+ const list=q.players??[],active=Boolean(g.autoRenewContracts),last=g.lastAutomaticRenewal,locked=live.match||g.bank?.failed;
+ const delta=q.monthlyIncrease;
+ const preview=list.length?'<div class="statline"><span>Folha após renovar</span><b>'+money(q.monthlyPayrollAfter)+'/mês</b></div>'+
+  '<p class="note">Impacto mensal: <b>'+(delta>0?'+':delta<0?'−':'')+money(Math.abs(delta))+'</b>. '+(q.budgetAllowed?'':'A nova folha não cabe no caixa atual.')+'</p>'+
+  '<details class="compact-help"><summary>Ver '+list.length+' vínculo(s) elegíveis</summary>'+list.map(p=>'<div class="statline"><span>'+esc(p.name)+' · '+p.years+' '+(p.years===1?'ano':'anos')+'</span><b>'+money(p.salary)+'/mês</b></div>').join('')+'</details>':'<p class="note">Nenhum contrato elegível vence nesta temporada.</p>';
+ return '<section class="box pad contract-bulk">'+head('Renovação em lote','<span class="counter">'+list.length+' elegíveis</span>')+
+  '<p class="note">Somente contratos que vencem neste ano e não foram negociados individualmente. Pedidos salariais e transferências em andamento ficam de fora.</p>'+preview+
+  '<div class="actions"><button type="button" class="primary" data-contract-batch '+(!list.length||!q.budgetAllowed||locked?'disabled':'')+'>Renovar elegíveis agora</button><button type="button" class="small" data-contract-auto="'+(active?'off':'on')+'" aria-pressed="'+active+'" '+(locked?'disabled':'')+'>'+(active?'Automática: ligada':'Automática: desligada')+'</button></div>'+
+  '<p class="note">A automática age na virada da temporada, se a nova folha couber no orçamento.</p>'+
+  (last?'<p class="note">Virada de '+esc(last.year)+': '+(last.reason?esc(last.reason):last.count+' vínculo(s) renovado(s).')+'</p>':'')+
+  '<details class="compact-help"><summary>Prazos por idade</summary><p class="note">Até 24: 5 anos · 25 a 28: 4 · 29 a 30: 3 · 31 a 33: 2 · 34 em diante: 1.</p></details></section>';
+}
+function salaryRequestsPanel(){
+ const rows=g.roster.filter(p=>p.discontent?.request||p.discontent?.refusing);
+ if(!rows.length)return '';
+ return '<section class="box pad">'+head('Pedidos do elenco')+rows.map(p=>{
+  const d=p.discontent,r=d.request;
+  if(d.refusing)return '<article class="contract-request"><b>'+esc(p.name)+'</b><p class="negative">Pediu para sair e não joga enquanto aguarda transferência. Deságio atual: '+esc(d.discountPercent)+'%.</p><button class="small" data-transfer-exit="'+esc(p.id)+'">Abrir na tela de venda</button></article>';
+  return '<article class="contract-request" id="salary-case-'+esc(p.id)+'"><b>'+esc(p.name)+'</b><p class="note">Atual: '+money(r.currentSalary)+'/mês · '+(r.status==='countered'?'Contraproposta':'Pedido')+': <b>'+money(r.askingSalary)+'/mês</b> · '+r.expiresIn+' jogo(s) para responder</p>'+
+   (live.match||g.bank?.failed?'':'<form class="salary-request-form" data-player-id="'+esc(p.id)+'"><label class="field-label">Sua proposta mensal (R$)'+moneyInput('salary',r.askingSalary,'required')+'</label><div class="actions"><button class="primary" type="submit">Enviar proposta</button><button type="button" class="small" data-salary-decline="'+esc(p.id)+'">Recusar reajuste</button></div></form>')+'</article>';
+ }).join('')+'</section>';
+}
 function contractsPage(){
  const pay=g.payroll;
  if(!pay)return '<section class="box pad">Contratos não disponíveis nesta carreira.</section>';
@@ -8900,7 +9214,7 @@ function contractsPage(){
   return '<article class="row contract-row"><div><b>'+esc(p.name)+'</b><small class="tiny">'+esc(posName[p.pos]??p.pos)+'</small><small class="tiny">'+esc(label)+'</small></div><div><b>'+(c?money(c.monthlySalary)+'/mês':'—')+'</b><small class="tiny">'+(c?.throughYear?'Até 31/12/'+esc(c.throughYear):'Sem vínculo')+'</small></div>'+
   '<div class="actions contract-buttons">'+(p.renewalTerms&&!p.transferHold&&!ended&&!live.match&&!g.bank?.failed?'<button class="small" data-renew-player="'+esc(p.id)+'">Renovar</button>':'')+(desk?.terminationQuotes?.[p.id]&&!live.match&&!g.bank?.failed?'<button class="small danger-outline" data-termination-player="'+esc(p.id)+'">Rescindir</button>':'')+'</div></article>';
  };
- return payrollPanel(pay)+editing+releaseEditor+'<section class="box pad">'+head('Vínculos do elenco')+''+g.roster.slice().sort((a,b)=>(a.contract?.throughYear??9999)-(b.contract?.throughYear??9999)||a.name.localeCompare(b.name,'pt-BR')).map(row).join('')+'</section>';
+ return payrollPanel(pay)+salaryRequestsPanel()+contractBulkPanel()+editing+releaseEditor+'<section class="box pad">'+head('Vínculos do elenco')+''+g.roster.slice().sort((a,b)=>(a.contract?.throughYear??9999)-(b.contract?.throughYear??9999)||a.name.localeCompare(b.name,'pt-BR')).map(row).join('')+'</section>';
 }
 function listingValue(q,fallback){
  if(!q)return '<div class="statline"><span>Preço do anúncio</span><b>'+money(fallback)+'</b></div>';
@@ -8908,11 +9222,11 @@ function listingValue(q,fallback){
 }
 function clubSaleDesk(){
  if(g.startYear!==2026)return '';
- const listed=desk.listed??[],known=new Set(listed.map(o=>o.player.id)),available=g.roster.filter(p=>!p.blocked&&!p.transferHold),keepers=available.filter(p=>p.pos==='GOL').length;
- const pool=available.filter(p=>!known.has(p.id)&&keepers-Number(p.pos==='GOL')>=1&&available.length-keepers-Number(p.pos!=='GOL')>=10);
+ const listed=desk.listed??[],known=new Set(listed.map(o=>o.player.id)),available=g.roster.filter(p=>(!p.blocked||p.discontent?.refusing)&&!p.transferHold&&!p.loan),healthy=available.filter(p=>!p.blocked),keepers=healthy.filter(p=>p.pos==='GOL').length;
+ const pool=available.filter(p=>!known.has(p.id)&&keepers-Number(!p.blocked&&p.pos==='GOL')>=1&&healthy.length-keepers-Number(!p.blocked&&p.pos!=='GOL')>=10);
  const chosen=available.find(p=>p.id===clubSale),current=listed.find(o=>o.player.id===clubSale);
  const choices='<option value="">Escolha um jogador</option>'+available.filter(p=>pool.includes(p)||known.has(p.id)).slice().sort(byPosition).map(p=>'<option value="'+esc(p.id)+'" '+(p.id===clubSale?'selected':'')+'>'+salePlayerOptionLabel(p)+'</option>').join('');
- const editor=(pool.length||listed.length)?'<form id="desk-list"><label class="field-label" for="club-sale-player">Colocar à venda para os clubes</label><select class="field" name="playerId" id="club-sale-player" required>'+choices+'</select>'+(chosen?salePlayerDetails(chosen,current?.price??chosen.value)+'<label class="field-label">Preço pedido (R$)'+moneyInput('price',current?.price??chosen.value,'required')+'</label>':'')+
+ const editor=(pool.length||listed.length)?'<form id="desk-list"><label class="field-label" for="club-sale-player">Colocar à venda para os clubes</label><select class="field" name="playerId" id="club-sale-player" required>'+choices+'</select>'+(chosen?salePlayerDetails(chosen,current?.price??chosen.value)+(chosen.discontent?.refusing?'<p class="negative">Pediu para sair · deságio de '+esc(chosen.discontent.discountPercent)+'% já incluído no valor de mercado.</p>':'')+'<label class="field-label">Preço pedido (R$)'+moneyInput('price',current?.price??chosen.value,'required')+'</label>':'')+
  '<button class="primary" type="submit" '+(chosen?'':'disabled')+'>'+(current?'Atualizar preço':'Anunciar jogador')+'</button></form>':'<p class="muted">Nenhum atleta disponível sem comprometer a escalação.</p>';
  return '<section class="box pad">'+head('Lista de transferências','<span class="counter">'+listed.length+' anunciados</span>')+editor+
  listed.map(o=>'<div class="listed-player"><div><b>'+esc(o.player.name)+'</b><small class="tiny">À venda por '+money(o.price)+'</small></div><button class="small" data-edit-listing="'+esc(o.player.id)+'">Editar preço</button><button class="small" data-desk-unlist="'+esc(o.player.id)+'">Retirar anúncio</button></div>').join('')+'</section>';
@@ -9169,6 +9483,13 @@ function financePage(){
 }
 async function financePost(action,body){
  await mutate('finance/'+action,body,result=>{
+  if(action==='contract-batch'){notify((result.receipt?.renewed?.length??0)+' vínculo(s) renovado(s).');return;}
+  if(action==='contract-auto'){notify(body.active?'Renovação automática ativada.':'Renovação automática desativada.');return;}
+  if(action==='salary-request'){
+   const a=result.receipt?.status;
+   notify(a==='accepted'?'Reajuste acordado, sem alterar o prazo do contrato.':a==='countered'?'O jogador fez uma contraproposta salarial.':a==='walked'?'O jogador encerrou a negociação e perdeu moral.':'Reajuste recusado. O jogador perdeu moral.');
+   return;
+  }
   if(action==='contract'){
    const a=result.receipt?.status;
    if(a==='accepted'){renewPlayer='';notify('Contrato renovado.');}
@@ -9498,7 +9819,7 @@ function evolutionClick(d){
  if(d.inboxReadAll){markInbox(inboxRows().map(n=>n.id));render();return true;}
  if(d.inboxRead){markInbox([d.inboxRead]);render();return true;}
  if(d.inboxRefresh){inboxCache.key='';void refreshInbox();render();return true;}
- if(d.inboxOpen){const n=inboxRows().find(x=>x.id===d.inboxOpen);if(!n)return true;markInbox([n.id]);if(['market','contracts','academy'].includes(n.target)){deskMode=n.target==='market'?'clubs':n.target;navigate('market');}else navigate(n.target);return true;}
+ if(d.inboxOpen){const n=inboxRows().find(x=>x.id===d.inboxOpen);if(!n)return true;markInbox([n.id]);if(['market','contracts','academy'].includes(n.target)){deskMode=n.type==='player-exit'?'sales':n.target==='market'?'clubs':n.target;if(n.type==='player-exit')clubSale=n.playerId;navigate('market');}else navigate(n.target);return true;}
  if(d.favorite){const rows=evoRead('favorites',[]),known=rows.some(x=>x.id===d.favorite);const p=clubBrowse.data?.players?.find(r=>r.player?.id===d.favorite)?.player;if(known)evoWrite('favorites',rows.filter(x=>x.id!==d.favorite));else if(p)evoWrite('favorites',[...rows,{id:p.id,name:p.name,clubId:d.favoriteClub}].slice(-100));render();return true;}
  if(d.favoriteRemove){evoWrite('favorites',evoRead('favorites',[]).filter(x=>x.id!==d.favoriteRemove));render();return true;}
  if(d.favoriteOpen){deskMode='directory';navigate('market');void loadBrowseClub(d.favoriteOpen);return true;}
@@ -9809,6 +10130,7 @@ function availabilityLabel(p){
  const injured=Math.max(0,Number(p.injuryGames)||0),suspended=Math.max(0,Number(p.suspensionGames)||0);
  if(injured)out.push(['injury','Lesionado · '+games(injured)]);
  if(suspended)out.push(['red','Suspenso · '+games(suspended)]);
+ if(p.discontent?.refusing)out.push(['red','Recusa jogar · pediu para sair']);
  if(!out.length&&p.blocked)out.push(['red',p.suspensionGames==null?'Suspenso':'Indisponível']);
  if(!suspended&&Number(p.yellows)===2)out.push(['yellow','Pendurado']);
  return out;
@@ -10003,6 +10325,10 @@ root.addEventListener('click',async e=>{
  if(d.openContracts!=null){deskMode='contracts';return navigate('market');}
  if(d.terminationPlayer){terminationPlayer=d.terminationPlayer;renewPlayer='';render();document.querySelector('.termination-editor')?.scrollIntoView({block:'center'});return;}
  if(d.editListing){clubSale=d.editListing;render();document.querySelector('#desk-list')?.scrollIntoView({block:'center'});return;}
+ if(d.contractBatch!=null){const q=g.renewalBatch;if(q?.budgetAllowed&&q.players.length&&await gameConfirm('Renovar '+q.players.length+' vínculo(s)? A folha estimada ficará em '+money(q.monthlyPayrollAfter)+'/mês.','Renovação em lote'))await financePost('contract-batch',{expected:q.players.map(({playerId,salary,throughYear})=>({playerId,salary,throughYear}))});return;}
+ if(d.contractAuto){if(d.contractAuto==='off'||await gameConfirm('Na virada, o clube poderá renovar os contratos elegíveis sem perguntar novamente, se couber no orçamento. Você pode desligar a qualquer momento.','Renovação automática'))await financePost('contract-auto',{active:d.contractAuto==='on'});return;}
+ if(d.salaryDecline){if(await gameConfirm('Recusar o reajuste diminui a moral do jogador.','Recusar reajuste'))await financePost('salary-request',{playerId:d.salaryDecline,action:'decline'});return;}
+ if(d.transferExit){deskMode='sales';clubSale=d.transferExit;render();document.getElementById('desk-list')?.scrollIntoView({block:'start'});return;}
  if(d.renewPlayer){terminationPlayer='';renewPlayer=d.renewPlayer;render();document.querySelector('#renew-contract')?.scrollIntoView({block:'center'});return;}
  if(d.watchScore){watchedScore=watchedScore===d.watchScore?'':d.watchScore;renderOnlineFrame();return}
  if(d.cheer)return sendLeagueCheer(d.matchKey,d.cheer);
@@ -10127,6 +10453,7 @@ root.addEventListener('submit',async e=>{
  const form=e.target;
  if(form.matches('.commercial-form')){e.preventDefault();const v=new FormData(form);await mutate('finance/commercial',{kind:form.dataset.kind,offerId:v.get('offerId'),mode:v.get('mode'),requested:readMoneyValue(v.get('requested'))},r=>notify(commercialConfirmation(r.receipt)));return;}
  if(form.id==='club-payment-form'){e.preventDefault();await submitPayments(form);return;}
+ if(form.matches('.salary-request-form')){e.preventDefault();const v=new FormData(form);await financePost('salary-request',{playerId:form.dataset.playerId,action:'offer',salary:readMoneyValue(v.get('salary'))});return;}
  if(form.matches('.claim-plan')){e.preventDefault();await mutate('finance/claim',{claimId:form.dataset.claimId,months:Number(new FormData(form).get('months'))},()=>notify('Parcelamento registrado.'));return;}
  if(!['stadium-expand-form','ticket-price-form','monthly-credit','monthly-refinance','coach-name','league-join','market-join','market-list','live-sub-form','live-formation-form','desk-counter','desk-academy','desk-release','desk-terminate','desk-list','desk-contract','renew-contract','market-contract','peer-offer','peer-counter'].includes(form.id))return;
  e.preventDefault();
