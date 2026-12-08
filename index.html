@@ -970,11 +970,40 @@ function stadiumCapacity(game,id=game?.clubId,club){
  const asset=game?.stadiumExpansion?.clubId===id?game.stadiumExpansion:game?.worldClubs?.[id]?.coachOffice?.stadiumExpansion;
  return Math.round(clamp(finite(asset?.capacity,base),base,MAX_STADIUM_CAPACITY));
 }
-// Integrated increasing marginal cost: splitting an expansion cannot lower its price.
-const constructionCost=c=>120*c+3900*MAX_STADIUM_CAPACITY/2.5*(c/MAX_STADIUM_CAPACITY)**2.5;
-function expansionCost(from,to){
+// Anchor the price to a typical season's extra gate receipts, less additional
+// monthly upkeep. Use a fixed local reference, not this save's current form,
+// cash, division or ticket policy, so splitting a project or timing it cannot
+// lower its price. Bigger builds still cost progressively more per seat.
+const referenceHomeGames={A:19,B:19,C:10,D:5};
+const constructionMarkets=new Map();
+const legacyConstructionCost=c=>120*c+3900*MAX_STADIUM_CAPACITY/2.5*(c/MAX_STADIUM_CAPACITY)**2.5;
+const workCurve=(capacity,base)=>.72*capacity+.14*capacity*capacity/base;
+function constructionMarket(clubId){
+ if(constructionMarkets.has(clubId))return constructionMarkets.get(clubId);
+ const c=CLUB_BY_ID.get(clubId);
+ if(!c)return null;
+ const base=baseCapacity(clubId),tier=c.division in DIVISION?c.division:'D';
+ const added=Math.min(MAX_STADIUM_CAPACITY-base,tier==='A'?5000:base<5000?250:1000);
+ if(!added)return null;
+ const opponent={id:'referencia-estadio',rating:DIVISION[tier].anchor};
+ const fixture={home:clubId,away:opponent.id,division:tier,round:20};
+ const mildForm=[[2,0],[1,1],[0,1],[1,1],[2,0]];
+ const reference={clubId,year:2026,divisionById:{[clubId]:tier},
+  schedule:tier==='A'||tier==='B'?mildForm.map(([hg,ag],i)=>({home:clubId,away:'referencia-'+i,hg,ag,round:i+1})):[]};
+ const expanded={...reference,stadiumExpansion:{clubId,capacity:base+added}};
+ const normal=stadiumPreview(reference,fixture,c,opponent),larger=stadiumPreview(expanded,fixture,c,opponent);
+ const yearlyGain=(larger.estimatedNet-normal.estimatedNet)*referenceHomeGames[tier]-expansionMaintenance(reference,base+added)*12;
+ const oldCost=legacyConstructionCost(base+added)-legacyConstructionCost(base);
+ const targetPrice=clamp(yearlyGain*1.5,added*7,oldCost*.85);
+ const unit=targetPrice/(workCurve(base+added,base)-workCurve(base,base));
+ const market={base,unit};constructionMarkets.set(clubId,market);
+ return market;
+}
+function expansionCost(from,to,clubId){
  if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from<1||to<=from||to>MAX_STADIUM_CAPACITY)throw Error('Capacidade inválida.');
- return Math.round(constructionCost(to))-Math.round(constructionCost(from));
+ const market=constructionMarket(clubId);
+ const cost=market?c=>market.unit*workCurve(c,market.base):c=>25*c+4_700_000*(c/MAX_STADIUM_CAPACITY)**2.5;
+ return Math.round(cost(to))-Math.round(cost(from));
 }
 function expansionMaintenance(game,capacity=stadiumCapacity(game)){
  const added=Math.max(0,capacity-baseCapacity(game.clubId));
@@ -985,7 +1014,7 @@ function stadiumExpansionView(g){
  const capacity=stadiumCapacity(g),base=baseCapacity(g.clubId),remaining=MAX_STADIUM_CAPACITY-capacity;
  const steps=[...(capacity<5000?[250]:[]),500,1000,2500,5000,10000].filter(n=>n<=remaining);
  if(remaining>0&&remaining<10000&&!steps.includes(remaining))steps.push(remaining);
- return {capacity,base,max:MAX_STADIUM_CAPACITY,invested:g.stadiumExpansion?.clubId===g.clubId?g.stadiumExpansion.invested??0:0,maintenance:expansionMaintenance(g),offers:steps.map(seats=>({seats,capacity:capacity+seats,cost:expansionCost(capacity,capacity+seats),maintenance:expansionMaintenance(g,capacity+seats)-expansionMaintenance(g)}))};
+ return {capacity,base,max:MAX_STADIUM_CAPACITY,invested:g.stadiumExpansion?.clubId===g.clubId?g.stadiumExpansion.invested??0:0,maintenance:expansionMaintenance(g),offers:steps.map(seats=>({seats,capacity:capacity+seats,cost:expansionCost(capacity,capacity+seats,g.clubId),maintenance:expansionMaintenance(g,capacity+seats)-expansionMaintenance(g)}))};
 }
 function expandStadium(g,body){
  if(g.startYear!==2026)throw Error('Ampliação disponível nas carreiras de 2026.');
@@ -8801,9 +8830,9 @@ function stadiumExpansionPanel(){
  const disabled=selected?expansionBlock(selected):"";
  const next=g.stadiumTicket??g.stadiumNext,occupancy=next?.atHome&&next.capacity>0&&Number.isFinite(next.expectedAttendance)?Math.round(100*next.expectedAttendance/next.capacity):null;
  const demand=occupancy==null?'':'<p class="note">Ocupação estimada no próximo jogo em casa: <b>'+occupancy+'%</b>. '+(occupancy<75?'Ainda há lugares livres: aumentar a capacidade não garante retorno.':'A previsão vale só para este jogo, não para a temporada.')+'</p>';
- return '<section class="box pad">'+head('Ampliação do estádio')+demand+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce a cada ampliação. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
+ return '<section class="box pad">'+head('Ampliação do estádio')+demand+'<div class="cards">'+metric('Capacidade',fmt(s.capacity),'lugares')+metric('Investimento realizado',money(s.invested),'total')+'</div><div class="statline"><span>Manutenção adicional mensal</span><b>'+money(s.maintenance)+'</b></div>'+(selected?'<form id="stadium-expand-form"><label>Ampliar capacidade<select name="seats" id="stadium-expand-seats">'+options+'</select></label><div id="stadium-expansion-quote" class="info"></div><p id="stadium-expansion-status" class="note" role="status"></p><div class="actions"><button class="primary" type="submit" '+(disabled?'disabled':'')+'>Ampliar estádio</button><button class="small" type="button" data-stadium-cancel hidden>Cancelar</button></div></form><p class="tiny muted">Investimento à vista e permanente. O custo por lugar cresce com o tamanho do estádio. O retorno depende da bilheteria. Limite: '+fmt(s.max??100000)+' lugares.</p>':'<p class="note">Capacidade máxima atingida.</p>')+'</section>';
 }
-function updateStadiumExpansion(){const form=document.getElementById('stadium-expand-form');if(!form)return;const o=stadiumOffers().find(x=>x.seats===Number(form.elements.seats.value));if(!o)return;const after=g.balance-o.cost;form.querySelector('#stadium-expansion-quote').innerHTML='<div><span>Nova capacidade</span><b>'+fmt(o.capacity)+'</b></div><div><span>Investimento</span><b>'+money(o.cost)+'</b></div><div><span>Custo médio por lugar</span><b>'+money(o.cost/o.seats)+'</b></div><div><span>Manutenção adicional/mês</span><b>'+money(o.maintenance)+'</b></div><div><span>Caixa após investir</span><b class="'+(after<0?'negative':'')+'">'+money(after)+'</b></div>';const blocked=expansionBlock(o),confirmed=expansionConfirmation===expansionKey(o);const btn=form.querySelector('button[type="submit"]');btn.disabled=!!(busy||blocked);btn.textContent=confirmed?"Confirmar investimento":"Ampliar estádio";form.querySelector("[data-stadium-cancel]").hidden=!confirmed;const reserve=Number(g.bank?.liquidityReserve)||0;const warning=after<reserve&&after>=0?"O caixa ficará abaixo da reserva recomendada em "+money(reserve-after)+".":"";form.querySelector("#stadium-expansion-status").textContent=blocked||(confirmed?"Confirme o investimento à vista de "+money(o.cost)+". A ampliação é permanente. "+warning:warning);}
+function updateStadiumExpansion(){const form=document.getElementById('stadium-expand-form');if(!form)return;const o=stadiumOffers().find(x=>x.seats===Number(form.elements.seats.value));if(!o)return;const after=g.balance-o.cost;form.querySelector('#stadium-expansion-quote').innerHTML='<div><span>Nova capacidade</span><b>'+fmt(o.capacity)+'</b></div><div><span>Investimento</span><b>'+money(o.cost)+'</b></div><div><span>Custo médio por lugar</span><b>'+money(o.cost/o.seats)+'</b></div><div><span>Manutenção adicional/mês</span><b>'+money(o.maintenance)+'</b></div><div><span>Bilheteria líquida extra por ano para recuperar em 18 meses</span><b>'+money(Math.ceil(o.cost/1.5+12*o.maintenance))+'</b></div><div><span>Caixa após investir</span><b class="'+(after<0?'negative':'')+'">'+money(after)+'</b></div>';const blocked=expansionBlock(o),confirmed=expansionConfirmation===expansionKey(o);const btn=form.querySelector('button[type="submit"]');btn.disabled=!!(busy||blocked);btn.textContent=confirmed?"Confirmar investimento":"Ampliar estádio";form.querySelector("[data-stadium-cancel]").hidden=!confirmed;const reserve=Number(g.bank?.liquidityReserve)||0;const warning=after<reserve&&after>=0?"O caixa ficará abaixo da reserva recomendada em "+money(reserve-after)+".":"";form.querySelector("#stadium-expansion-status").textContent=blocked||(confirmed?"Confirme o investimento à vista de "+money(o.cost)+". A ampliação é permanente. "+warning:warning);}
 function payrollPanel(pay){
  if(!pay)return '';
  const last=pay.lastSettlement;
